@@ -3,6 +3,24 @@ import json, re, datetime as dt
 from pathlib import Path
 from urllib.request import urlopen
 from zoneinfo import ZoneInfo
+
+def version_download(site):
+    import shutil
+    import hashlib
+    release = json.loads((site / "release.json").read_text())
+    parts = [str(int(n)) for n in release["version"].split(".")]
+    version = ".".join(parts[:3] if parts[-1] == "0" else parts)
+    archive = site / "GasanLunch-Windows.zip"
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()[:12]
+    name = f"GasanLunch-Windows-{version}-{digest}.zip"
+    shutil.copyfile(archive, site / name)
+    page = site / "index.html"
+    html = page.read_text(encoding="utf8")
+    old = 'href="./GasanLunch-Windows.zip" download>Windows 앱 다운로드'
+    new = f'href="./{name}" download="GasanLunch-Windows-{version}.zip">Windows 앱 다운로드 · v{version}'
+    if old not in html:
+        raise ValueError("Windows download link missing")
+    page.write_text(html.replace(old, new), encoding="utf8")
 now=dt.datetime.now(ZoneInfo("Asia/Seoul"))
 today=now.date().isoformat()
 channels=['donto','_aKxdLs','_gdqxdn','_Bxebxon']
@@ -27,3 +45,4 @@ if not any(rows):raise SystemExit('No verified menus yet. Retain last deployment
 doc=dict(date=today,checked=now.strftime('%H:%M'),list=rows)
 Path('site/today.json').write_text(json.dumps(doc,ensure_ascii=False),encoding='utf8')
 print('STATUS public menus', [bool(v) for v in rows])
+version_download(Path("site"))
