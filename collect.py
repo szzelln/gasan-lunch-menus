@@ -42,7 +42,7 @@ def ocr(im,rect,scale=1,mode=6):
     if scale!=1:im=im.resize((int(im.width*scale),int(im.height*scale)),Image.Resampling.LANCZOS)
     buf=io.BytesIO()
     im.save(buf,format='PNG')
-    return subprocess.check_output(['tesseract','stdin','stdout','-l','kor','--psm',str(mode)],input=buf.getvalue(),timeout=15).decode().strip()
+    return subprocess.check_output(['tesseract','stdin','stdout','-l','kor','--psm',str(mode)],input=buf.getvalue(),timeout=50).decode().strip()
 
 def kakao(i):
     k=KEYS[i]
@@ -75,8 +75,9 @@ def kakao(i):
             text=ocr(im,(.145,.532,.358,.775),3)
         print('Kakao',i,repr(text[:320]))
         lines=[re.sub(r'\s','',line) for line in text.splitlines()]
+        lines=[x.replace("배주김지","배추김치").replace("샐러드,과일음료","샐러드,과일,음료") for x in lines]
         foods=[x for x in lines if 2<=len(x)<40 and re.search('[가-힣]{2}',x)]
-        if len(foods)>=4:return item(' · '.join(foods),post)
+        if len(foods)>=4:return item(' · '.join(foods).replace('&',' & ').replace(',', ' · '),post)
 
 def collect(i):
     try:return kakao(i) if i else donto()
@@ -85,3 +86,4 @@ if __name__=='__main__':
     with concurrent.futures.ThreadPoolExecutor(4) as pool: rows=list(pool.map(collect,range(4)))
     print('RESULT',[bool(x) for x in rows])
     with open('menus.json','w') as file:json.dump(rows,file,ensure_ascii=False)
+
