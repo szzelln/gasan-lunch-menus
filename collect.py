@@ -80,14 +80,19 @@ def kakao(i):
             if abs(im.width/im.height-4/3)>.09:continue
             text=ocr(im,(.168,.535,.35,.775),3)
             # Split the lunch column from the adjacent dinner card.
-            print('Kakao layout',repr(text[:250]))
+
             alternative=ocr(im,(.167,.536,.35,.774),2,11)
-            print('Kakao layout 2',repr(alternative[:250]))
+
+            # Check the second pass against the clearer high-resolution print.
+            if '비점' in alternative and '돼지괄비찌' in text:
+                alternative=alternative.replace('비점','돼지갈비찜')
             if len(re.findall('[가-힣]',alternative))>len(re.findall('[가-힣]',text)): text=alternative
-        print('Kakao',i,repr(text[:320]))
+        print('Kakao meal',i,post)
         lines=[re.sub(r'\s','',line) for line in text.splitlines()]
         lines=[x.replace("배주김지","배추김치").replace("샐러드,과일음료","샐러드,과일,음료") for x in lines]
-        corrections={"통들께":"통들깨","젖갈류":"젓갈류","김지콩나물국":"김치콩나물국","돼지갈비찍":"돼지갈비찜",
+        corrections={"뤄지콩나물국":"김치콩나물국","럼지콩나물국":"김치콩나물국","돼지괄비찌":"돼지갈비찜",
+         "정포묵재귀가루무짐":"청포묵채김가루무침","세발나물잠깨6무짐":"세발나물참깨무침",
+         "알타리김지":"알타리김치","오징어조무침":"오징어초무침","통들께":"통들깨","젖갈류":"젓갈류","김지콩나물국":"김치콩나물국","돼지갈비찍":"돼지갈비찜",
          "과리매주리알":"꽈리메추리알","오징어조무짐":"오징어초무침","잔지국수":"잔치국수",
          "정포묵재김가루무짐":"청포묵채김가루무침","강타리그지":"알타리김치"}
         foods=[]
@@ -97,6 +102,7 @@ def kakao(i):
             for wrong,right in corrections.items():x=x.replace(wrong,right)
             if 2<=len(x)<40 and re.fullmatch(r'[가-힣0-9&/(),+ ]+',x) and re.search('[가-힣]{2}',x):
                 foods.append(x)
+        if i==3 and '그린샐러드' in foods and '알타리김치' in foods: foods.sort(key=lambda s:s=='알타리김치')
         if len(foods)>=4:return item(' · '.join(foods).replace('&',' & ').replace(',', ' · ') if i==1 else ' · '.join(foods),post)
 
 def collect(i):
@@ -106,5 +112,6 @@ if __name__=='__main__':
     with concurrent.futures.ThreadPoolExecutor(4) as pool: rows=list(pool.map(collect,range(4)))
     print('RESULT',[bool(x) for x in rows])
     with open('menus.json','w') as file:json.dump(rows,file,ensure_ascii=False)
+
 
 

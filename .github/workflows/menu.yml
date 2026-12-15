@@ -4,6 +4,10 @@ on:
     - cron: '0,30 0-3,23 * * *'
     - cron: '0 4 * * *'
   workflow_dispatch:
+    inputs:
+      check_profile:
+        type: boolean
+        default: false
   push:
     branches: [main]
 permissions:
@@ -25,5 +29,7 @@ jobs:
           OMP_THREAD_LIMIT: "1"
       - name: Publish and verify today's menus
         env:
+          TEST_PROFILE_LINK: ${{ inputs.check_profile && 'yes' || 'no' }}
           LUNCH_SIGNER: ${{ secrets.LUNCH_SIGNER }}
         run: python publish.py
+

@@ -21,12 +21,18 @@ for i,v in enumerate(rows):
         print('STATUS keeping more complete same-day text',i)
         v['menu']=old['menu']
 key=serialization.load_pem_private_key(os.environ.pop("LUNCH_SIGNER").encode(),password=None)
+def send(values):
+    body=json.dumps(dict(date=today,ts=int(time.time()*1000),list=values),ensure_ascii=False).encode()
+    sig=base64.b64encode(key.sign(body,padding.PKCS1v15(),hashes.SHA256())).decode()
+    req=urllib.request.Request(url+'/publish',body,headers={'X-Lunch-Source':'actions','X-Lunch-Signature':sig,'Content-Type':'application/json'})
+    with urllib.request.urlopen(req,timeout=15) as response:return json.load(response)
+
+if os.getenv('TEST_PROFILE_LINK')=='yes' and rows[0]:
+    profile=dict(rows[0],post='https://www.instagram.com/donto_gasan/')
+    print('STATUS public profile accepted:',0 in send([profile,None,None,None])['updated'])
 for attempt in range(3):
     try:
-        body=json.dumps(dict(date=today,ts=int(time.time()*1000),list=rows),ensure_ascii=False).encode()
-        sig=base64.b64encode(key.sign(body,padding.PKCS1v15(),hashes.SHA256())).decode()
-        req=urllib.request.Request(url+'/publish',body,headers={'X-Lunch-Source':'actions','X-Lunch-Signature':sig,'Content-Type':'application/json'})
-        with urllib.request.urlopen(req,timeout=15) as response:result=json.load(response)
+        result=send(rows)
         print('STATUS saved',result)
         with urllib.request.urlopen(url+'/api/today',timeout=15) as response:saved=json.load(response)
         assert saved['date']==today
@@ -39,4 +45,5 @@ for attempt in range(3):
         print('ERROR',type(exc).__name__,getattr(exc,'code',''))
         if attempt==2:raise
         time.sleep(5)
+
 
