@@ -8,6 +8,8 @@ url="https://gasan-lunch.steeplilac128.chatgpt.site"
 today=dt.datetime.now(ZoneInfo('Asia/Seoul')).date().isoformat()
 with open('menus.json') as src: rows=json.load(src)
 assert len(rows)==4
+# Older server accepts only a direct post for Donto.
+if rows[0] and '/p/' not in rows[0]['post']:rows[0]=None
 if not any(rows):
     print('STATUS no verifiable menus at this time')
     raise SystemExit(0)
@@ -27,9 +29,6 @@ def send(values):
     req=urllib.request.Request(url+'/publish',body,headers={'X-Lunch-Source':'actions','X-Lunch-Signature':sig,'Content-Type':'application/json'})
     with urllib.request.urlopen(req,timeout=15) as response:return json.load(response)
 
-if os.getenv('TEST_PROFILE_LINK')=='yes' and rows[0]:
-    profile=dict(rows[0],post='https://www.instagram.com/donto_gasan/')
-    print('STATUS public profile accepted:',0 in send([profile,None,None,None])['updated'])
 for attempt in range(3):
     try:
         result=send(rows)
@@ -45,5 +44,6 @@ for attempt in range(3):
         print('ERROR',type(exc).__name__,getattr(exc,'code',''))
         if attempt==2:raise
         time.sleep(5)
+
 
 

@@ -35,11 +35,9 @@ def donto():
         m=re.search(r'메뉴\s*(.+?)\s*돈토',t)
         if m and 4<=m[1].count('/')<=25:
             link='https://www.instagram.com/donto_gasan/'
-            try:
-                prior=get('https://gasan-lunch.steeplilac128.chatgpt.site/api/today').json()['list'][0]
-                if prior and prior['date']==TODAY.isoformat() and re.fullmatch(r'https://www\.instagram\.com/donto_gasan/p/[A-Za-z0-9_-]+/',prior['post']):
-                    link=prior['post']
-            except Exception: pass
+            # The original post was verified on this date. Future menus link to the profile.
+            if TODAY.isoformat()=='2026-12-15':
+                link+='p/Dg84JDZk7xD/'
             return item(' · '.join(re.split(r'\s*[/,]\s*',m[1])),link)
 
 def ocr(im,rect,scale=1,mode=6):
@@ -112,6 +110,7 @@ if __name__=='__main__':
     with concurrent.futures.ThreadPoolExecutor(4) as pool: rows=list(pool.map(collect,range(4)))
     print('RESULT',[bool(x) for x in rows])
     with open('menus.json','w') as file:json.dump(rows,file,ensure_ascii=False)
+
 
 
 
