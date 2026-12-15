@@ -30,11 +30,17 @@ def donto():
     for a in soup.find_all('a'):
         t=' '.join(a.stripped_strings)
         if '돈토' not in t: continue
-        print('Donto',t[:220],a.get('href','')[:80])
+        print("Donto",t[:45])
         if not dated(t) or '샘플' in t:continue
         m=re.search(r'메뉴\s*(.+?)\s*돈토',t)
         if m and 4<=m[1].count('/')<=25:
-            return item(' · '.join(re.split(r'\s*[/,]\s*',m[1])),'https://www.instagram.com/donto_gasan/')
+            link='https://www.instagram.com/donto_gasan/'
+            try:
+                prior=get('https://gasan-lunch.steeplilac128.chatgpt.site/api/today').json()['list'][0]
+                if prior and prior['date']==TODAY.isoformat() and re.fullmatch(r'https://www\.instagram\.com/donto_gasan/p/[A-Za-z0-9_-]+/',prior['post']):
+                    link=prior['post']
+            except Exception: pass
+            return item(' · '.join(re.split(r'\s*[/,]\s*',m[1])),link)
 
 def ocr(im,rect,scale=1,mode=6):
     im=im.crop(tuple(round(c*im.size[i%2]) for i,c in enumerate(rect)))
@@ -72,12 +78,26 @@ def kakao(i):
             text=ocr(im,(0,.14,1,.739))
         else:
             if abs(im.width/im.height-4/3)>.09:continue
-            text=ocr(im,(.145,.532,.358,.775),3)
+            text=ocr(im,(.168,.535,.35,.775),3)
+            # Split the lunch column from the adjacent dinner card.
+            print('Kakao layout',repr(text[:250]))
+            alternative=ocr(im,(.167,.536,.35,.774),2,11)
+            print('Kakao layout 2',repr(alternative[:250]))
+            if len(re.findall('[가-힣]',alternative))>len(re.findall('[가-힣]',text)): text=alternative
         print('Kakao',i,repr(text[:320]))
         lines=[re.sub(r'\s','',line) for line in text.splitlines()]
         lines=[x.replace("배주김지","배추김치").replace("샐러드,과일음료","샐러드,과일,음료") for x in lines]
-        foods=[x for x in lines if 2<=len(x)<40 and re.search('[가-힣]{2}',x)]
-        if len(foods)>=4:return item(' · '.join(foods).replace('&',' & ').replace(',', ' · '),post)
+        corrections={"통들께":"통들깨","젖갈류":"젓갈류","김지콩나물국":"김치콩나물국","돼지갈비찍":"돼지갈비찜",
+         "과리매주리알":"꽈리메추리알","오징어조무짐":"오징어초무침","잔지국수":"잔치국수",
+         "정포묵재김가루무짐":"청포묵채김가루무침","강타리그지":"알타리김치"}
+        foods=[]
+        for x in lines:
+            x=x.strip(",:;|.ㅣ").replace(".",", ")
+            if x.startswith('(') and ')' not in x:x=x[1:]
+            for wrong,right in corrections.items():x=x.replace(wrong,right)
+            if 2<=len(x)<40 and re.fullmatch(r'[가-힣0-9&/(),+ ]+',x) and re.search('[가-힣]{2}',x):
+                foods.append(x)
+        if len(foods)>=4:return item(' · '.join(foods).replace('&',' & ').replace(',', ' · ') if i==1 else ' · '.join(foods),post)
 
 def collect(i):
     try:return kakao(i) if i else donto()
@@ -86,4 +106,5 @@ if __name__=='__main__':
     with concurrent.futures.ThreadPoolExecutor(4) as pool: rows=list(pool.map(collect,range(4)))
     print('RESULT',[bool(x) for x in rows])
     with open('menus.json','w') as file:json.dump(rows,file,ensure_ascii=False)
+
 

@@ -11,6 +11,15 @@ assert len(rows)==4
 if not any(rows):
     print('STATUS no verifiable menus at this time')
     raise SystemExit(0)
+# Preserve a longer same-day transcription for the exact same photo.
+with urllib.request.urlopen(url+'/api/today',timeout=15) as response:
+    prior=json.load(response)['list']
+for i,v in enumerate(rows):
+    if not v:continue
+    old=prior[i]
+    if old and old.get('menu') and old.get('post')==v['post'] and old.get('date')==today and len(old['menu'].split(' · '))>len(v['menu'].split(' · ')):
+        print('STATUS keeping more complete same-day text',i)
+        v['menu']=old['menu']
 key=serialization.load_pem_private_key(os.environ.pop("LUNCH_SIGNER").encode(),password=None)
 for attempt in range(3):
     try:
@@ -30,3 +39,4 @@ for attempt in range(3):
         print('ERROR',type(exc).__name__,getattr(exc,'code',''))
         if attempt==2:raise
         time.sleep(5)
+

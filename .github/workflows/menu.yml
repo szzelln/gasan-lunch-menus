@@ -1,5 +1,8 @@
 name: Gasan menu
 on:
+  schedule:
+    - cron: '0,30 0-3,23 * * *'
+    - cron: '0 4 * * *'
   workflow_dispatch:
   push:
     branches: [main]
@@ -20,11 +23,7 @@ jobs:
       - run: python collect.py
         env:
           OMP_THREAD_LIMIT: "1"
-      - name: Verify signed data path
+      - name: Publish and verify today's menus
         env:
           LUNCH_SIGNER: ${{ secrets.LUNCH_SIGNER }}
-        run: |
-          python -c "import json; p='menus.json'; a=json.load(open(p)); json.dump(a[:2]+[None,None],open(p,'w'))"
-          python publish.py
-
-
+        run: python publish.py
