@@ -23,9 +23,10 @@ class LatestPost(unittest.TestCase):
             return row
 
     def test_second_slide_lunch_only(self):
-        row = self.read(['12월 15일', '2026년 12월 16일', '중식\n김치국\n동파육\n과일\n샐러드\n석식\n굴국밥'])
+        row = self.read(['12월 15일', '2026년 12월 16일', '중식\n김치국\n동파육\n과일\n샐러드', '석식\n굴국밥\n석박지\n셀프바'])
         self.assertEqual(row['menu'], '김치국 · 동파육 · 과일 · 샐러드')
         self.assertEqual(row['slide'], 2)
+        self.assertEqual(row['dinner'], '굴국밥 · 석박지')
         self.assertTrue(row['post'].endswith('/p/latest/'))
 
     def test_no_fallback(self):

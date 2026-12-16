@@ -44,18 +44,20 @@ def instagram_posts():
         if post.get('owner',{}).get('username')!='donto_gasan':continue
         yield post
 
-def lunch_lines(text):
+def meal_lines(text,dinner=False):
     foods=[]
-    lunch=False
+    found=False
+    start=r'석식|DINNER|17:00' if dinner else r'중식|LUNCH|11:00'
+    end=r'중식|LUNCH|셀프바|준비되어' if dinner else r'석식|DINNER|17:00|셀프라면|준비되어'
     for line in text.splitlines():
         line=re.sub(r'\s+','',line)
-        if not lunch:
-            lunch='중식' in line or '11:00' in line
+        if not found:
+            found=bool(re.search(start,line,re.I))
             continue
-        if re.search(r'석식|셀프라면|준비되어|17:00|DINNER',line):break
+        if re.search(end,line,re.I):break
         line=re.sub('^[^가-힣(0-9]+','',line).replace('메실차','매실차').replace('마늘쯤볶음','마늘쫑볶음')
         if 2<=len(line)<=36 and re.search('[가-힣]{2}',line):foods.extend(line.split(','))
-    return ' · '.join(filter(None,foods)) if 4<=len(foods)<=20 else ''
+    return ' · '.join(filter(None,foods)) if (2 if dinner else 4)<=len(foods)<=20 else ''
 
 def carousel(posts,day=None):
     day=day or TODAY
@@ -73,10 +75,14 @@ def carousel(posts,day=None):
             title=ocr(im,(0,.03,1,.097),1,7)
             print('Donto title',post['shortcode'],slide,repr(title[:60]))
             if not dated(title,day) or not re.search(r'월\s*\d{1,2}\s*일',title):continue
-            menu=lunch_lines(ocr(im,(0,0,1,.69)))
+            menu=meal_lines(ocr(im,(0,0,1,.69)))
             if menu:
                 row=item(menu,'https://www.instagram.com/donto_gasan/p/'+post['shortcode']+'/',day)
                 row['slide']=slide
+                try:
+                    dinner=meal_lines(ocr(im,(0,.56,1,1)),True)
+                    if dinner:row['dinner']=dinner
+                except (subprocess.SubprocessError,OSError):pass
                 return row
         except Exception as exc:print('Donto image',slide,type(exc).__name__)
 def donto(day):
@@ -157,7 +163,25 @@ def kakao(i,day):
             if 2<=len(x)<40 and re.fullmatch(r'[가-힣0-9&/(),+ ]+',x) and re.search('[가-힣]{2}',x):
                 foods.append(x)
         if i==3 and '그린샐러드' in foods and '알타리김치' in foods: foods.sort(key=lambda s:s=='알타리김치')
-        if len(foods)>=4:return item(' · '.join(foods).replace('&',' & ').replace(',', ' · ') if i==1 else ' · '.join(foods),post,day)
+        if len(foods)>=4:
+            row=item(' · '.join(foods).replace('&',' & ').replace(',', ' · ') if i==1 else ' · '.join(foods),post,day)
+            if i==3:
+                try:
+                    for top in (.381,.407,.425):
+                        label=ocr(im,(.393,top,.542,top+.047),5,7)
+                        if '석식' not in re.sub(r'\s+','',label):continue
+                        dinner_text=ocr(im,(.38,top+.141,.568,top+.402),4,6)
+                        dinner=[]
+                        for line in dinner_text.splitlines():
+                            line=re.sub(r'\s+','',line).strip('.,;:|ㅣ')
+                            if re.search('라면|아이스크림|원두|탄산|변경',line):break
+                            line=line.strip('ㅣ').replace('잘순대볶음','찰순대볶음').replace('숫불지킨바베큐','숯불치킨바베큐')
+                            if re.fullmatch(r'[가-힣&/(),+]{2,24}',line):dinner.append(line)
+                        if len(dinner)>=3:
+                            row['dinner']=' · '.join(dinner)
+                            break
+                except (subprocess.SubprocessError,OSError):pass
+            return row
 
 def collect(i,day):
     try:return kakao(i,day) if i else donto(day)
@@ -174,9 +198,9 @@ if __name__=='__main__':
     for key,checked in json.loads(Path('verified.json').read_text(encoding='utf8')).get(TODAY.isoformat(),{}).items():
         i=KEYS.index(key)
         if i==0 and (not rows[i] or rows[i].get('slide')!=checked.get('slide')):continue
-        if not rows[i] or rows[i]['post']==checked['post']:
+        if (rows[i] and rows[i]['post']==checked['post']) or (not rows[i] and checked.get('menu')):
             print('Verified',key,'automatic:',bool(rows[i]),'slide:',(rows[i] or {}).get('slide'))
-            rows[i]=dict(checked,date=TODAY.isoformat())
+            rows[i]={**(rows[i] or {}), **checked, 'date':TODAY.isoformat()}
     with open('menus.json','w') as file:json.dump(rows,file,ensure_ascii=False)
 
 

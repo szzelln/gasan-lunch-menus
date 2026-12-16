@@ -11,6 +11,8 @@ assert len(rows)==4
 # Older server accepts only a direct post for Donto.
 if rows[0] and '/p/' not in rows[0]['post']:rows[0]=None
 if rows[0]:rows[0].pop('slide',None)
+for row in rows:
+    if row:row.pop('dinner',None)
 if not any(rows):
     print('STATUS no verifiable menus at this time')
     raise SystemExit(0)

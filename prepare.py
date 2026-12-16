@@ -43,7 +43,8 @@ for i,v in enumerate(rows):
         if not valid(v,i):rows[i]=None
         continue
     if not valid(v,i): rows[i]=old[i] if valid(old[i],i) else None
-    elif valid(old[i],i) and old[i]['post']==v['post'] and len(old[i]['menu'].split(' · '))>len(v['menu'].split(' · ')):rows[i]=old[i]
+    elif valid(old[i],i) and old[i]['post']==v['post'] and len(old[i]['menu'].split(' · '))>len(v['menu'].split(' · ')):
+        rows[i]={**v,'menu':old[i]['menu']}
 
 tomorrow=(now.date()+dt.timedelta(days=1)).isoformat()
 ahead=json.loads(Path('tomorrow.json').read_text(encoding='utf8'))
