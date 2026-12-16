@@ -18,7 +18,7 @@ if not any(rows):
 with urllib.request.urlopen(url+'/api/today',timeout=15) as response:
     prior=json.load(response)['list']
 for i,v in enumerate(rows):
-    if not v:continue
+    if i==0 or not v:continue
     old=prior[i]
     if old and old.get('menu') and old.get('post')==v['post'] and old.get('date')==today and len(old['menu'].split(' · '))>len(v['menu'].split(' · ')):
         print('STATUS keeping more complete same-day text',i)

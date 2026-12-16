@@ -2,7 +2,6 @@
 import datetime as dt
 import io, re, subprocess, concurrent.futures, requests, json, time
 from pathlib import Path
-from bs4 import BeautifulSoup
 from PIL import Image,ImageOps
 from zoneinfo import ZoneInfo
 KST=ZoneInfo('Asia/Seoul')
@@ -37,9 +36,7 @@ def instagram_posts():
     for entry in profile['graphql_media']:
         post=entry['shortcode_media']
         if post.get('owner',{}).get('username')!='donto_gasan':continue
-        age=(TODAY-dt.datetime.fromtimestamp(post['taken_at_timestamp'],KST).date()).days
-        if 0<=age<=6 and re.fullmatch(r'[A-Za-z0-9_-]+',post['shortcode']):
-            yield post
+        yield post
 
 def lunch_lines(text):
     foods=[]
@@ -55,39 +52,28 @@ def lunch_lines(text):
     return ' · '.join(filter(None,foods)) if 4<=len(foods)<=20 else ''
 
 def carousel(posts):
-    for post in posts:
-        edges=post.get('edge_sidecar_to_children',{}).get('edges') or [{'node':post}]
-        for slide,edge in enumerate(edges[:20],1):
-            node=edge['node']
-            url=node.get('display_url','')
-            if node.get('is_video') or not re.match(r'^https://[\w.-]+\.(?:cdninstagram\.com|fbcdn\.net)/',url):continue
-            try:
-                im=Image.open(io.BytesIO(get(url).content)).convert('RGB')
-                title=ocr(im,(0,.03,1,.097),1,7)
-                print('Donto title',post['shortcode'],slide,repr(title[:60]))
-                if not dated(title):continue
-                menu=lunch_lines(ocr(im,(0,0,1,.69)))
-                if menu:
-                    row=item(menu,'https://www.instagram.com/donto_gasan/p/'+post['shortcode']+'/')
-                    row['slide']=slide
-                    return row
-            except Exception as exc:print('Donto image',slide,type(exc).__name__)
-
+    # Pinned posts may precede the newest post. Choose before checking any photos.
+    post=max(posts,key=lambda p:int(p['taken_at_timestamp']),default=None)
+    if not post or not re.fullmatch(r'[A-Za-z0-9_-]+',post['shortcode']):return None
+    print('Donto latest',post['shortcode'])
+    edges=post.get('edge_sidecar_to_children',{}).get('edges') or [{'node':post}]
+    for slide,edge in enumerate(edges[:20],1):
+        node=edge['node']
+        url=node.get('display_url','')
+        if node.get('is_video') or not re.match(r'^https://[\w.-]+\.(?:cdninstagram\.com|fbcdn\.net)/',url):continue
+        try:
+            im=Image.open(io.BytesIO(get(url).content)).convert('RGB')
+            title=ocr(im,(0,.03,1,.097),1,7)
+            print('Donto title',post['shortcode'],slide,repr(title[:60]))
+            if not dated(title) or not re.search(r'월\s*\d{1,2}\s*일',title):continue
+            menu=lunch_lines(ocr(im,(0,0,1,.69)))
+            if menu:
+                row=item(menu,'https://www.instagram.com/donto_gasan/p/'+post['shortcode']+'/')
+                row['slide']=slide
+                return row
+        except Exception as exc:print('Donto image',slide,type(exc).__name__)
 def donto():
-    try:
-        row=carousel(instagram_posts())
-        if row:return row
-    except Exception as exc:print('Donto profile',type(exc).__name__)
-    soup=BeautifulSoup(get('https://xn--2e0bl1s.kr/cafeterias').content,'html.parser')
-    for a in soup.find_all('a'):
-        t=' '.join(a.stripped_strings)
-        if '돈토' not in t: continue
-        print("Donto",t[:45])
-        if not dated(t) or '샘플' in t:continue
-        m=re.search(r'메뉴\s*(.+?)\s*돈토',t)
-        if m and 4<=m[1].count('/')<=25:
-            link='https://www.instagram.com/donto_gasan/'
-            return item(' · '.join(re.split(r'\s*[/,]\s*',m[1])),link)
+    return carousel(instagram_posts())
 
 def ocr(im,rect,scale=1,mode=6):
     im=im.crop(tuple(round(c*im.size[i%2]) for i,c in enumerate(rect)))
@@ -175,7 +161,8 @@ if __name__=='__main__':
     # A human-checked transcription only applies to its own date and source.
     for key,checked in json.loads(Path('verified.json').read_text(encoding='utf8')).get(TODAY.isoformat(),{}).items():
         i=KEYS.index(key)
-        if not rows[i] or rows[i]['post']==checked['post'] or rows[i]['post'].endswith('/donto_gasan/'):
+        if i==0 and (not rows[i] or rows[i].get('slide')!=checked.get('slide')):continue
+        if not rows[i] or rows[i]['post']==checked['post']:
             print('Verified',key,'automatic:',bool(rows[i]),'slide:',(rows[i] or {}).get('slide'))
             rows[i]=dict(checked,date=TODAY.isoformat())
     with open('menus.json','w') as file:json.dump(rows,file,ensure_ascii=False)
