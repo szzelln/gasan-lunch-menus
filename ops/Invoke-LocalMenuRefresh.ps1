@@ -1,6 +1,7 @@
 param([switch]$CheckNow)
 
 $ErrorActionPreference = 'Stop'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $api = 'https://api.github.com/repos/szzelln/gasan-lunch-menus/actions/workflows/menu.yml'
 $now = [DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(9))
 if (!$CheckNow -and ($now.TimeOfDay -lt [TimeSpan]::FromHours(8) -or
@@ -27,6 +28,7 @@ $params = @{
     ContentType = 'application/json'
     Body = '{"ref":"main"}'
     MaximumRedirection = 0
+    UseBasicParsing = $true
     TimeoutSec = 20
 }
 $response = Invoke-WebRequest @params
