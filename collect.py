@@ -2,11 +2,13 @@
 import datetime as dt
 import io, re, subprocess, concurrent.futures, requests, json, time
 from pathlib import Path
+from functools import lru_cache
 from PIL import Image,ImageOps
 from zoneinfo import ZoneInfo
 KST=ZoneInfo('Asia/Seoul')
 TODAY=dt.datetime.now(KST).date()
 KEYS=['donto','_aKxdLs','_gdqxdn','_Bxebxon']
+@lru_cache(maxsize=32)
 def get(url):
     for attempt in range(2):
         try:
@@ -17,15 +19,16 @@ def get(url):
             if attempt: raise
             time.sleep(2)
 
-def dated(s):
+def dated(s,day=None):
+    day=day or TODAY
     s=re.sub(r'\s+','',s)
     year=re.search(r'(\d{4})년',s)
-    if year and int(year[1])!=TODAY.year:return False
+    if year and int(year[1])!=day.year:return False
     m=re.search(r'(?<!\d)(\d{1,2})[월/.](\d{1,2})(?!\d)',s)
-    return m and tuple(map(int,m.groups()))==(TODAY.month,TODAY.day)
+    return m and tuple(map(int,m.groups()))==(day.month,day.day)
 
-def item(menu,post):
-    return dict(date=TODAY.isoformat(),menu=menu,post=post)
+def item(menu,post,day):
+    return dict(date=day.isoformat(),menu=menu,post=post)
 
 def instagram_posts():
     html=get('https://www.instagram.com/donto_gasan/embed/').text
@@ -51,7 +54,8 @@ def lunch_lines(text):
         if 2<=len(line)<=36 and re.search('[가-힣]{2}',line):foods.extend(line.split(','))
     return ' · '.join(filter(None,foods)) if 4<=len(foods)<=20 else ''
 
-def carousel(posts):
+def carousel(posts,day=None):
+    day=day or TODAY
     # Pinned posts may precede the newest post. Choose before checking any photos.
     post=max(posts,key=lambda p:int(p['taken_at_timestamp']),default=None)
     if not post or not re.fullmatch(r'[A-Za-z0-9_-]+',post['shortcode']):return None
@@ -65,15 +69,15 @@ def carousel(posts):
             im=Image.open(io.BytesIO(get(url).content)).convert('RGB')
             title=ocr(im,(0,.03,1,.097),1,7)
             print('Donto title',post['shortcode'],slide,repr(title[:60]))
-            if not dated(title) or not re.search(r'월\s*\d{1,2}\s*일',title):continue
+            if not dated(title,day) or not re.search(r'월\s*\d{1,2}\s*일',title):continue
             menu=lunch_lines(ocr(im,(0,0,1,.69)))
             if menu:
-                row=item(menu,'https://www.instagram.com/donto_gasan/p/'+post['shortcode']+'/')
+                row=item(menu,'https://www.instagram.com/donto_gasan/p/'+post['shortcode']+'/',day)
                 row['slide']=slide
                 return row
         except Exception as exc:print('Donto image',slide,type(exc).__name__)
-def donto():
-    return carousel(instagram_posts())
+def donto(day):
+    return carousel(instagram_posts(),day)
 
 def ocr(im,rect,scale=1,mode=6):
     im=im.crop(tuple(round(c*im.size[i%2]) for i,c in enumerate(rect)))
@@ -83,7 +87,7 @@ def ocr(im,rect,scale=1,mode=6):
     im.save(buf,format='PNG')
     return subprocess.check_output(['tesseract','stdin','stdout','-l','kor','--psm',str(mode)],input=buf.getvalue(),timeout=50).decode().strip()
 
-def kakao(i):
+def kakao(i,day):
     k=KEYS[i]
     for p in get('https://pf.kakao.com/rocket-web/web/profiles/'+k+'/posts').json()['items'][:4]:
         if p.get('status')!='published' or p.get('is_private') or p.get('unlisted'):continue
@@ -91,7 +95,7 @@ def kakao(i):
         media=p.get('media',[])
         if age not in (0,1) or not media:continue
         caption=' '.join(str(c.get('v','')) for c in p.get('contents',[]) if c.get('t')=='text')
-        if i==3 and (age or len(media)!=1 or not dated(caption)):continue
+        if i==3 and (age or len(media)!=1 or not dated(caption,day)):continue
         post='https://pf.kakao.com/'+k+'/'+str(int(p['id']))
         if i==2:
             for photo in media:
@@ -103,7 +107,7 @@ def kakao(i):
                 except Exception as exc:
                     print('Kakao photo',type(exc).__name__)
                     continue
-                header=next((n for n,line in enumerate(block[:4]) if dated(line)),None)
+                header=next((n for n,line in enumerate(block[:4]) if dated(line,day)),None)
                 if header is None:continue
                 print('Kakao date',block[header])
                 text='\n'.join(block[header+1:])
@@ -119,7 +123,7 @@ def kakao(i):
             for pos in [0,.5]:
                 title=ocr(im,(pos+.01,.123,pos+.49,.208),1,7)
                 print('Kakao',i,repr(title))
-                if dated(title) and '점심' in title.replace(' ',''):x=pos;break
+                if dated(title,day) and '점심' in title.replace(' ',''):x=pos;break
             if x is None:continue
             text=ocr(im,(x+.004,.225,x+.496,.79))
         elif i==3:
@@ -150,13 +154,18 @@ def kakao(i):
             if 2<=len(x)<40 and re.fullmatch(r'[가-힣0-9&/(),+ ]+',x) and re.search('[가-힣]{2}',x):
                 foods.append(x)
         if i==3 and '그린샐러드' in foods and '알타리김치' in foods: foods.sort(key=lambda s:s=='알타리김치')
-        if len(foods)>=4:return item(' · '.join(foods).replace('&',' & ').replace(',', ' · ') if i==1 else ' · '.join(foods),post)
+        if len(foods)>=4:return item(' · '.join(foods).replace('&',' & ').replace(',', ' · ') if i==1 else ' · '.join(foods),post,day)
 
-def collect(i):
-    try:return kakao(i) if i else donto()
+def collect(i,day):
+    try:return kakao(i,day) if i else donto(day)
     except Exception as e:print('ERROR',i,type(e).__name__)
 if __name__=='__main__':
-    with concurrent.futures.ThreadPoolExecutor(4) as pool: rows=list(pool.map(collect,range(4)))
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        rows=list(pool.map(collect,range(4),[TODAY]*4))
+        tomorrow=TODAY+dt.timedelta(days=1)
+        ahead=list(pool.map(collect,range(4),[tomorrow]*4))
+    Path('tomorrow.json').write_text(json.dumps(ahead,ensure_ascii=False),encoding='utf8')
+    print('Tomorrow',tomorrow,[bool(x) for x in ahead])
     print('RESULT',[bool(x) for x in rows])
     # A human-checked transcription only applies to its own date and source.
     for key,checked in json.loads(Path('verified.json').read_text(encoding='utf8')).get(TODAY.isoformat(),{}).items():

@@ -24,8 +24,8 @@ def version_download(site):
 now=dt.datetime.now(ZoneInfo("Asia/Seoul"))
 today=now.date().isoformat()
 channels=['donto','_aKxdLs','_gdqxdn','_Bxebxon']
-def valid(v,i):
-    if not isinstance(v,dict) or v.get('date')!=today or not isinstance(v.get('menu'),str) or not 0<len(v['menu'])<900:return False
+def valid(v,i,day=today):
+    if not isinstance(v,dict) or v.get('date')!=day or not isinstance(v.get('menu'),str) or not 0<len(v['menu'])<900:return False
     rule=r'https://www\.instagram\.com/donto_gasan/p/[A-Za-z0-9_-]+/' if i==0 else r'https://pf\.kakao\.com/'+channels[i]+r'/[0-9]+'
     return bool(re.fullmatch(rule,v.get('post','')))
 assert not valid(dict(date=today,menu='테스트',post='https://www.instagram.com/donto_gasan/'),0)
@@ -45,7 +45,11 @@ for i,v in enumerate(rows):
     if not valid(v,i): rows[i]=old[i] if valid(old[i],i) else None
     elif valid(old[i],i) and old[i]['post']==v['post'] and len(old[i]['menu'].split(' · '))>len(v['menu'].split(' · ')):rows[i]=old[i]
 
-doc=dict(date=today,checked=now.strftime('%H:%M'),list=rows)
+tomorrow=(now.date()+dt.timedelta(days=1)).isoformat()
+ahead=json.loads(Path('tomorrow.json').read_text(encoding='utf8'))
+assert len(ahead)==4
+ahead=[v if valid(v,i,tomorrow) else None for i,v in enumerate(ahead)]
+doc=dict(date=today,checked=now.strftime('%H:%M'),list=rows,tomorrow=ahead)
 Path('site/today.json').write_text(json.dumps(doc,ensure_ascii=False),encoding='utf8')
 print('STATUS public menus', [bool(v) for v in rows])
 version_download(Path("site"))
