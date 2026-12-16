@@ -14,12 +14,14 @@ function draw(){
  $('#all').setAttribute('aria-pressed',!only);$('#fav').setAttribute('aria-pressed',only);
  $('#count').textContent=stars.length;
  $('#list').innerHTML=shops.map((s,i)=>i).filter(i=>!only||stars.includes(i)).sort((a,b)=>Number(stars.includes(b))-Number(stars.includes(a))).map(i=>{
- const [name,place,cost,time,id,link,coords,label]=shops[i],v=items[i],star=stars.includes(i),url=v?.post||link||'https://pf.kakao.com/'+id+'/posts';
+ const [name,place,cost,time,id,link,coords,label]=shops[i],v=items[i],star=stars.includes(i);
+ const slide=i===0&&Number.isInteger(v?.slide)&&v.slide>1&&v.slide<=20?v.slide:0;
+ const url=v?.post?v.post+(slide?'?img_index='+slide:''):link||'https://pf.kakao.com/'+id+'/posts';
  const route='https://map.naver.com/p/directions/14124437.2359,4505999.5755,에이스하이엔드타워3차,,SIMPLE_POI/'+coords+','+encodeURIComponent(name+' '+label)+',,SIMPLE_POI/-/walk';
  const food=v?.menu?.split(/\s*·\s*/).filter(Boolean)||[];
  return '<article class="c'+i+'"><header><a class="title" href="'+route+'" target="_blank" rel="noopener" title="네이버 지도 도보 길찾기"><svg width="18" height="21" viewBox="0 0 20 24"><path fill="currentColor" fill-rule="evenodd" d="M10 23Q1 14 1 10a9 9 0 1 1 18 0q0 4-9 13M6 10a4 4 0 1 0 8 0 4 4 0 1 0-8 0"/></svg>'+name+'</a><button data-i="'+i+'" aria-pressed="'+star+'" aria-label="'+name+' 즐겨찾기" class="star">'+(star?'★':'☆')+'</button></header><section>'+place+'<span>'+time+'</span></section>'+
  (food.length?'<ul>'+food.map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul>':'<p>'+(v?.ocr?'메뉴판을 읽고 있어요…':loading?'오늘 식단 확인 중…':'오늘 식단 미확인 · 원문을 확인해 주세요')+'</p>')+
- '<footer><b>'+cost+'원</b><a href="'+esc(url)+'" rel="noopener" target="_blank">'+(v?.post&&url!==link?'메뉴판 사진':'식당 소식')+'</a></footer></article>';
+ '<footer><b>'+cost+'원</b><a href="'+esc(url)+'" rel="noopener" target="_blank">'+(slide?'메뉴판 사진 · '+slide+'장째':v?.post&&url!==link?'메뉴판 사진':'식당 소식')+'</a></footer></article>';
  }).join('')||'<p>전체에서 ☆을 누르면 이곳에 모아 볼 수 있어요.</p>';
 }
 $('#all').onclick=()=>{only=false;draw()};$('#fav').onclick=()=>{only=true;draw()};

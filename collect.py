@@ -1,6 +1,7 @@
 """Fetch publicly listed menus only. Never use a personal login or cookies."""
 import datetime as dt
 import io, re, subprocess, concurrent.futures, requests, json, time
+from pathlib import Path
 from bs4 import BeautifulSoup
 from PIL import Image,ImageOps
 from zoneinfo import ZoneInfo
@@ -19,13 +20,64 @@ def get(url):
 
 def dated(s):
     s=re.sub(r'\s+','',s)
+    year=re.search(r'(\d{4})년',s)
+    if year and int(year[1])!=TODAY.year:return False
     m=re.search(r'(?<!\d)(\d{1,2})[월/.](\d{1,2})(?!\d)',s)
     return m and tuple(map(int,m.groups()))==(TODAY.month,TODAY.day)
 
 def item(menu,post):
     return dict(date=TODAY.isoformat(),menu=menu,post=post)
 
+def instagram_posts():
+    html=get('https://www.instagram.com/donto_gasan/embed/').text
+    raw=re.search(r'"contextJSON"\s*:\s*',html)
+    if not raw:raise ValueError('missing public profile')
+    profile=json.loads(json.JSONDecoder().raw_decode(html,raw.end())[0])['context']
+    if profile.get('username')!='donto_gasan':return
+    for entry in profile['graphql_media']:
+        post=entry['shortcode_media']
+        if post.get('owner',{}).get('username')!='donto_gasan':continue
+        age=(TODAY-dt.datetime.fromtimestamp(post['taken_at_timestamp'],KST).date()).days
+        if 0<=age<=6 and re.fullmatch(r'[A-Za-z0-9_-]+',post['shortcode']):
+            yield post
+
+def lunch_lines(text):
+    foods=[]
+    lunch=False
+    for line in text.splitlines():
+        line=re.sub(r'\s+','',line)
+        if not lunch:
+            lunch='중식' in line or '11:00' in line
+            continue
+        if re.search(r'석식|셀프라면|준비되어|17:00|DINNER',line):break
+        line=re.sub('^[^가-힣(0-9]+','',line).replace('메실차','매실차').replace('마늘쯤볶음','마늘쫑볶음')
+        if 2<=len(line)<=36 and re.search('[가-힣]{2}',line):foods.extend(line.split(','))
+    return ' · '.join(filter(None,foods)) if 4<=len(foods)<=20 else ''
+
+def carousel(posts):
+    for post in posts:
+        edges=post.get('edge_sidecar_to_children',{}).get('edges') or [{'node':post}]
+        for slide,edge in enumerate(edges[:20],1):
+            node=edge['node']
+            url=node.get('display_url','')
+            if node.get('is_video') or not re.match(r'^https://[\w.-]+\.(?:cdninstagram\.com|fbcdn\.net)/',url):continue
+            try:
+                im=Image.open(io.BytesIO(get(url).content)).convert('RGB')
+                title=ocr(im,(0,.03,1,.097),1,7)
+                print('Donto title',post['shortcode'],slide,repr(title[:60]))
+                if not dated(title):continue
+                menu=lunch_lines(ocr(im,(0,0,1,.69)))
+                if menu:
+                    row=item(menu,'https://www.instagram.com/donto_gasan/p/'+post['shortcode']+'/')
+                    row['slide']=slide
+                    return row
+            except Exception as exc:print('Donto image',slide,type(exc).__name__)
+
 def donto():
+    try:
+        row=carousel(instagram_posts())
+        if row:return row
+    except Exception as exc:print('Donto profile',type(exc).__name__)
     soup=BeautifulSoup(get('https://xn--2e0bl1s.kr/cafeterias').content,'html.parser')
     for a in soup.find_all('a'):
         t=' '.join(a.stripped_strings)
@@ -35,9 +87,6 @@ def donto():
         m=re.search(r'메뉴\s*(.+?)\s*돈토',t)
         if m and 4<=m[1].count('/')<=25:
             link='https://www.instagram.com/donto_gasan/'
-            # The original post was verified on this date. Future menus link to the profile.
-            if TODAY.isoformat()=='2026-12-15':
-                link+='p/Dg84JDZk7xD/'
             return item(' · '.join(re.split(r'\s*[/,]\s*',m[1])),link)
 
 def ocr(im,rect,scale=1,mode=6):
@@ -57,10 +106,28 @@ def kakao(i):
         if age not in (0,1) or not media:continue
         caption=' '.join(str(c.get('v','')) for c in p.get('contents',[]) if c.get('t')=='text')
         if i==3 and (age or len(media)!=1 or not dated(caption)):continue
-        url=media[0]['url']
-        if not re.match(r'^https://[\w.-]+\.kakaocdn\.net/',url):continue
-        im=Image.open(io.BytesIO(get(url).content)).convert('RGB')
         post='https://pf.kakao.com/'+k+'/'+str(int(p['id']))
+        if i==2:
+            for photo in media:
+                url=photo.get('url','')
+                if not re.match(r'^https://[\w.-]+\.kakaocdn\.net/',url):continue
+                try:
+                    im=Image.open(io.BytesIO(get(url).content)).convert('RGB')
+                    block=ocr(im,(0,0,1,1)).splitlines()
+                except Exception as exc:
+                    print('Kakao photo',type(exc).__name__)
+                    continue
+                header=next((n for n,line in enumerate(block[:4]) if dated(line)),None)
+                if header is None:continue
+                print('Kakao date',block[header])
+                text='\n'.join(block[header+1:])
+                text=re.split(r'재료\s*공급|바뀔\s*수|변경될\s*수',text)[0]
+                break
+            else:continue
+        else:
+            url=media[0]['url']
+            if not re.match(r'^https://[\w.-]+\.kakaocdn\.net/',url):continue
+            im=Image.open(io.BytesIO(get(url).content)).convert('RGB')
         if i==1:
             x=None
             for pos in [0,.5]:
@@ -69,12 +136,7 @@ def kakao(i):
                 if dated(title) and '점심' in title.replace(' ',''):x=pos;break
             if x is None:continue
             text=ocr(im,(x+.004,.225,x+.496,.79))
-        elif i==2:
-            title=ocr(im,(0,0,1,.135),1,7)
-            print('Kakao',i,repr(title))
-            if not dated(title):continue
-            text=ocr(im,(0,.14,1,.739))
-        else:
+        elif i==3:
             if abs(im.width/im.height-4/3)>.09:continue
             text=ocr(im,(.168,.535,.35,.775),3)
             # Split the lunch column from the adjacent dinner card.
@@ -88,7 +150,7 @@ def kakao(i):
         print('Kakao meal',i,post)
         lines=[re.sub(r'\s','',line) for line in text.splitlines()]
         lines=[x.replace("배주김지","배추김치").replace("샐러드,과일음료","샐러드,과일,음료") for x in lines]
-        corrections={"뤄지콩나물국":"김치콩나물국","럼지콩나물국":"김치콩나물국","돼지괄비찌":"돼지갈비찜",
+        corrections={"공치통조림":"꽁치통조림","뤄지콩나물국":"김치콩나물국","럼지콩나물국":"김치콩나물국","돼지괄비찌":"돼지갈비찜",
          "정포묵재귀가루무짐":"청포묵채김가루무침","세발나물잠깨6무짐":"세발나물참깨무침",
          "알타리김지":"알타리김치","오징어조무침":"오징어초무침","통들께":"통들깨","젖갈류":"젓갈류","김지콩나물국":"김치콩나물국","돼지갈비찍":"돼지갈비찜",
          "과리매주리알":"꽈리메추리알","오징어조무짐":"오징어초무침","잔지국수":"잔치국수",
@@ -109,6 +171,12 @@ def collect(i):
 if __name__=='__main__':
     with concurrent.futures.ThreadPoolExecutor(4) as pool: rows=list(pool.map(collect,range(4)))
     print('RESULT',[bool(x) for x in rows])
+    # A human-checked transcription only applies to its own date and source.
+    for key,checked in json.loads(Path('verified.json').read_text(encoding='utf8')).get(TODAY.isoformat(),{}).items():
+        i=KEYS.index(key)
+        if not rows[i] or rows[i]['post']==checked['post'] or rows[i]['post'].endswith('/donto_gasan/'):
+            print('Verified',key,'automatic:',bool(rows[i]),'slide:',(rows[i] or {}).get('slide'))
+            rows[i]=dict(checked,date=TODAY.isoformat())
     with open('menus.json','w') as file:json.dump(rows,file,ensure_ascii=False)
 
 
