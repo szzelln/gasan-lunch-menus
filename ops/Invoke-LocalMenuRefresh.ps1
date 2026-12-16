@@ -1,4 +1,4 @@
-param([switch]$CheckNow)
+param([switch]$CheckNow,[string]$GitExecutable)
 
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -10,7 +10,21 @@ if (!$CheckNow -and ($now.TimeOfDay -lt [TimeSpan]::FromHours(8) -or
 # Use the existing Windows GitHub sign-in for this request only.
 $env:GIT_TERMINAL_PROMPT = '0'
 $env:GCM_INTERACTIVE = 'Never'
-$credential = ("protocol=https`nhost=github.com`n`n" | git credential fill) | ConvertFrom-StringData
+$git = if ($GitExecutable -and (Test-Path -LiteralPath $GitExecutable)) {
+    $GitExecutable
+} else {
+    (Get-Command git.exe -ErrorAction SilentlyContinue).Source
+}
+if (!$git) {
+    $git = Join-Path $env:ProgramFiles 'Git\cmd\git.exe'
+    if (!(Test-Path -LiteralPath $git)) {
+        $runtime = Get-AppxPackage -Name OpenAI.CodexPrimaryRuntime |
+            Sort-Object Version -Descending | Select-Object -First 1
+        if (!$runtime) { throw 'Git is unavailable.' }
+        $git = Join-Path $runtime.InstallLocation 'dependencies\native\git\cmd\git.exe'
+    }
+}
+$credential = ("protocol=https`nhost=github.com`n`n" | & $git credential fill) | ConvertFrom-StringData
 if (!$credential.password) { throw 'GitHub sign-in is unavailable.' }
 $githubHeaders = @{
     Authorization = "Bearer $($credential.password)"
