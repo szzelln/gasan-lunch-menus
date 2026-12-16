@@ -8,11 +8,14 @@ from zoneinfo import ZoneInfo
 KST=ZoneInfo('Asia/Seoul')
 TODAY=dt.datetime.now(KST).date()
 KEYS=['donto','_aKxdLs','_gdqxdn','_Bxebxon']
+# Use one fresh profile URL per run so both dates use the same Instagram snapshot.
+INSTAGRAM_PROFILE=f'https://www.instagram.com/donto_gasan/embed/?_={time.time_ns()}'
 @lru_cache(maxsize=32)
 def get(url):
     for attempt in range(2):
         try:
-            r=requests.get(url,timeout=12)
+            headers={'Cache-Control':'no-cache'} if url==INSTAGRAM_PROFILE else None
+            r=requests.get(url,timeout=12,headers=headers)
             r.raise_for_status()
             return r
         except requests.RequestException:
@@ -31,7 +34,7 @@ def item(menu,post,day):
     return dict(date=day.isoformat(),menu=menu,post=post)
 
 def instagram_posts():
-    html=get('https://www.instagram.com/donto_gasan/embed/').text
+    html=get(INSTAGRAM_PROFILE).text
     raw=re.search(r'"contextJSON"\s*:\s*',html)
     if not raw:raise ValueError('missing public profile')
     profile=json.loads(json.JSONDecoder().raw_decode(html,raw.end())[0])['context']
