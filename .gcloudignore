@@ -1,0 +1,14 @@
+*
+!Dockerfile
+!collect.py
+!prepare.py
+!verified.json
+!firebase.json
+!ops/
+ops/*
+!ops/run-cloud.sh
+!site/
+site/*
+!site/index.html
+!site/release.json
+!site/GasanLunch-Windows.zip

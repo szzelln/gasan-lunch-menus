@@ -1,0 +1,2 @@
+ops/run-cloud.sh text eol=lf
+ops/deploy-cloud.sh text eol=lf

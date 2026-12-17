@@ -1,5 +1,5 @@
 """Only publish date-checked menu text and public restaurant links."""
-import json, re, datetime as dt
+import json, os, re, datetime as dt
 from pathlib import Path
 from urllib.request import urlopen
 from zoneinfo import ZoneInfo
@@ -34,7 +34,8 @@ rows=json.loads(Path('menus.json').read_text())
 assert len(rows)==4
 old=[None]*4
 try:
-    with urlopen('https://szzelln.github.io/gasan-lunch-menus/today.json',timeout=10) as r:
+    feed = os.getenv('MENU_FEED_URL', 'https://szzelln.github.io/gasan-lunch-menus/today.json')
+    with urlopen(feed,timeout=10) as r:
         cached=json.load(r)
         if cached['date']==today and len(cached['list'])==4:old=cached['list']
 except Exception as e:print('No usable cache',type(e).__name__)
