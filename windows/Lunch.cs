@@ -152,19 +152,19 @@ class Lunch:Window {
   b.ToolTip=link.EndsWith("/-/-/walk")?"회사 출발 · 네이버 지도에서 목적지 입력":"네이버 지도 도보 길찾기\n에이스하이엔드타워3차 → "+Uri.UnescapeDataString(link.Split('/')[6].Split(',')[2]);
   System.Windows.Automation.AutomationProperties.SetName(b,shop.name+" 네이버 지도 길찾기");return b;
  }
- const string schedule="자동 확인   08:00 – 20:30   ·   10분 간격";
+ const string schedule="자동 조회   09:00 – 13:00   ·   30분 간격";
  Button dinnerTab;
  TextBlock mealHeading;
  bool evening;
  static bool Excluded(Shop x){return x.name=="더소울푸드"||Kakao.Channel(x.url)=="_NHxgEn"||Kakao.Channel(x.feed)=="_NHxgEn"||x.url==Feed.Guro("더소울푸드");}
  static int Slot(DateTime now){
   int m=now.Hour*60+now.Minute;
-  return m<480||m>780?-1:(m-480)/30;
+  return m<540||m>780?-1:(m-540)/30;
  }
  DateTime lastCheck=DateTime.MinValue;
  static bool ShouldRefresh(DateTime now,DateTime last){
-  return now.TimeOfDay>=TimeSpan.FromHours(8)&&now.TimeOfDay<=new TimeSpan(20,30,59)&&
-   (now<last||now-last>=TimeSpan.FromMinutes(10));
+  int slot=Slot(now);
+  return slot>=0&&(now<last||now.Date!=last.Date||slot!=Slot(last));
  }
  void Tick(){
   var now=Now;
@@ -348,12 +348,12 @@ class Lunch:Window {
  }
  async void Refresh(){
   if(busy)return;busy=true;var start=Now;lastCheck=start;time.Text="오늘 메뉴 확인 중…";
-  var stamp=Day;var now=start;
+  var stamp=Day;var now=start;bool canReadSources=Slot(start)>=0;
   DailyList shared=null;
   try{shared=await Task.Run(()=>PublicMenus());}catch{}
   ShowPublished(shared,stamp);
   var donto=shops.FirstOrDefault(Donto);
-  if(donto!=null&&!(donto.manual&&donto.day==stamp)&&(shared==null||shared.date!=stamp||FindMenu(donto,shared.list,stamp)==null)){
+  if(canReadSources&&donto!=null&&!(donto.manual&&donto.day==stamp)&&(shared==null||shared.date!=stamp||FindMenu(donto,shared.list,stamp)==null)){
    try{
     var meals=await Task.Run(()=>DontoMenu.Read(start.Date));
     if(meals.Any(m=>m!=null)){
@@ -368,8 +368,7 @@ class Lunch:Window {
    donto.status="오늘 메뉴 미확인";
   await Task.WhenAll(shops.Where(a=>!Excluded(a)).ToArray().Select(async x=>{
    if(ApplyDaily(x,shared,stamp))return;
-   if(Donto(x))return;
-   if(Slot(start)<0 && x.feed!=null && Kakao.Channel(x.feed)!="" && start.Hour<8)return;
+   if(!canReadSources||Donto(x))return;
    if(x.feed==null || (x.day==stamp && x.manual))return;
    try{
     var link=x.feed;var channel=Kakao.Channel(link);
