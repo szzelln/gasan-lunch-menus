@@ -1,0 +1,19 @@
+{
+  "hosting": {
+    "public": "site",
+    "ignore": ["**/.*", "**/node_modules/**", "today.json"],
+    "redirects": [
+      {
+        "source": "/today.json",
+        "destination": "https://szzelln.github.io/gasan-lunch-menus/today.json",
+        "type": 302
+      }
+    ],
+    "headers": [
+      {
+        "source": "/release.json",
+        "headers": [{"key": "Cache-Control", "value": "no-cache"}]
+      }
+    ]
+  }
+}
