@@ -1,4 +1,4 @@
-name: Firebase menu
+name: 직딩급식표 식단 배포
 on:
   schedule:
     - cron: '0,30 0-3 * * *'
@@ -80,7 +80,7 @@ jobs:
       - name: Deploy and check Firebase Hosting
         run: |
           firebase deploy --only hosting --project lunch-menus-27257 --non-interactive
-          for file in today.json release.json GasanLunch-Windows.zip; do
+          for file in today.json release.json JikdingGeupsikpyo-Windows.zip GasanLunch-Windows.zip; do
             curl -fsS --retry 3 "https://lunch-menus-27257.web.app/$file?check=$GITHUB_RUN_ID" -o downloaded
             cmp "site/$file" downloaded
           done

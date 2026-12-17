@@ -12,13 +12,14 @@ def version_download(site):
     parts = [str(int(n)) for n in release["version"].split(".")]
     version = ".".join(parts[:3] if parts[-1] == "0" else parts)
     archive = site / "GasanLunch-Windows.zip"
+    shutil.copyfile(archive, site / "JikdingGeupsikpyo-Windows.zip")
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()[:12]
-    name = f"GasanLunch-Windows-{version}-{digest}.zip"
+    name = f"JikdingGeupsikpyo-Windows-{version}-{digest}.zip"
     shutil.copyfile(archive, site / name)
     page = site / "index.html"
     html = page.read_text(encoding="utf8")
-    old = 'href="./GasanLunch-Windows.zip" download>Windows 앱 다운로드'
-    new = f'href="./{name}" download="GasanLunch-Windows-{version}.zip">Windows 앱 다운로드 · v{version}'
+    old = 'href="./JikdingGeupsikpyo-Windows.zip" download>Windows 앱 다운로드'
+    new = f'href="./{name}" download="직딩급식표-Windows-{version}.zip">Windows 앱 다운로드 · v{version}'
     if old not in html:
         raise ValueError("Windows download link missing")
     page.write_text(html.replace(old, new), encoding="utf8")

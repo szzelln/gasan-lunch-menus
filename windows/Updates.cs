@@ -8,9 +8,9 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Web.Script.Serialization;
-[assembly: AssemblyVersion("1.5.5.0")]
-[assembly: AssemblyFileVersion("1.5.5.0")]
-[assembly: AssemblyProduct("가산급식소")]
+[assembly: AssemblyVersion("1.5.6.0")]
+[assembly: AssemblyFileVersion("1.5.6.0")]
+[assembly: AssemblyProduct("직딩급식표")]
 static class Updates {
  const string Site="https://lunch-menus-27257.web.app/";
  static string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"GasanLunch","releases");
@@ -95,7 +95,7 @@ static class Updates {
   if(new Version(r.version)>current){
    var ready=Installed();
    if(ready==null||new Version(Path.GetFileName(Path.GetDirectoryName(ready)))<new Version(r.version))
-    Stage(raw,Fetch("GasanLunch-Windows.zip",16777216));
+    Stage(raw,Fetch("JikdingGeupsikpyo-Windows.zip",16777216));
   }
   return Installed()!=null;
  }

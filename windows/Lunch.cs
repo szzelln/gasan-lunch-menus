@@ -244,7 +244,7 @@ class Lunch:Window {
   };
  }
  public Lunch(){
-  Title="가산급식소";FontFamily=new FontFamily("Malgun Gothic");ConfigureFrame();
+  Title="직딩급식표";FontFamily=new FontFamily("Malgun Gothic");ConfigureFrame();
   if(File.Exists(file))shops=json.Deserialize<List<Shop>>(File.ReadAllText(file));
   else{
    shops=new List<Shop>{New("돈토","우리 건물  B108–111   ·   8,000원","https://www.instagram.com/donto_gasan/"),New("윤스푸드","우리 건물  B106   ·   8,000원","https://pf.kakao.com/_aKxdLs/posts")};
@@ -344,7 +344,7 @@ class Lunch:Window {
   }catch{message="업데이트를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.";}
   releaseButton.ToolTip=message+" (클릭하여 다시 확인)";
   releaseButton.IsEnabled=true;
-  if(manual && IsVisible)MessageBox.Show(this,message,"가산급식소 "+Updates.Label);
+  if(manual && IsVisible)MessageBox.Show(this,message,"직딩급식표 "+Updates.Label);
  }
  async void Refresh(){
   if(busy)return;busy=true;var start=Now;lastCheck=start;time.Text="오늘 메뉴 확인 중…";
@@ -399,7 +399,7 @@ class Lunch:Window {
  static string localFile=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"donto.json");
  static bool Donto(Shop x){return x.url.TrimEnd('/')=="https://www.instagram.com/donto_gasan";}
  void Draw(){
-  mealHeading.Text=evening?"가산급식소   /   저녁반":"가산급식소   /   점심반";
+  mealHeading.Text=evening?"직딩급식표   /   저녁반":"직딩급식표   /   점심반";
   date.Text=Now.ToString("M월 d일  dddd",new CultureInfo("ko-KR"));
   all.Background=stars||evening?Brushes.Transparent:C("FFE294");
   dinnerTab.Background=evening?C("FFE294"):Brushes.Transparent;
