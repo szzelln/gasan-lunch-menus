@@ -49,5 +49,5 @@ schedule_menu() {
         --uri="https://run.googleapis.com/v2/projects/$project/locations/$region/jobs/$job:run" \
         --oauth-service-account-email="$scheduler"
 }
-schedule_menu gasan-morning '*/10 8-12 * * *'
+schedule_menu gasan-morning '0,30 9-12 * * *'
 schedule_menu gasan-noon-close '0 13 * * *'

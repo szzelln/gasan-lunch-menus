@@ -1,19 +1,33 @@
 name: Gasan menu
 on:
   schedule:
-    - cron: '7,37 0-3,23 * * *'
-    - cron: '0 23 * * *'
+    # UTC: 09:00 through 13:00 inclusive in Seoul.
+    - cron: '0,30 0-3 * * *'
     - cron: '0 4 * * *'
   workflow_dispatch:
-  push:
-    branches: [main]
 permissions:
   contents: read
 concurrency:
   group: gasan-release
   cancel-in-progress: false
 jobs:
+  window:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      open: ${{ steps.window.outputs.open }}
+    timeout-minutes: 1
+    steps:
+      - name: Check collection window
+        id: window
+        run: |
+          minute=$(TZ=Asia/Seoul date +%H%M)
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch || ( "$minute" > "0859" && "$minute" < "1301" ) ]]; then
+            echo "open=true" >> "$GITHUB_OUTPUT"
+          fi
   collect:
+    needs: window
+    if: needs.window.outputs.open == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:

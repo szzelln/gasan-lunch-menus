@@ -32,7 +32,7 @@ def fresh(now):
 
 
 def run(now, token):
-    if not dt.time(8) <= now.time() < dt.time(13, 16) or fresh(now):
+    if not dt.time(9) <= now.time() < dt.time(13, 1) or now.minute not in (0, 30) or fresh(now):
         return "Up to date or outside the collection window"
     with request(f"{WORKFLOW}/runs?status=queued&per_page=1", token) as r:
         if json.load(r)["total_count"]:
