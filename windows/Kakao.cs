@@ -162,11 +162,12 @@ internal static class Kakao {
   var pic=new BitmapImage();pic.BeginInit();pic.CacheOption=BitmapCacheOption.OnLoad;pic.StreamSource=new MemoryStream(data);pic.EndInit();
   if(pic.PixelWidth<500)return "";
   if(day.HasValue){
-   var title=string.Join("",CasaLines(pic,.135,.38,.33,.49,3)).Replace(" ","");
-   var header=string.Join("",CasaLines(pic,.135,.49,.33,.555,4));
-   if(!title.Contains("중식")||!MatchesDate(header,day.Value))return "";
+   var header=Regex.Replace(string.Join("",CasaLines(pic,.144,.506,.303,.525,4)),@"\s+","");
+   // Windows OCR sometimes reads the day suffix as a digit or the lunch label as 죠식.
+   header=Regex.Replace(header,@"(월\d{1,2})2(?=[월화수목금토일])","$1일");
+   if(!Regex.IsMatch(header,"(?:중|죠)식")||!MatchesDate(header,day.Value))return "";
   }
-  return string.Join("|",CasaLines(pic,.135,.525,.33,.845,scale));
+  return string.Join("|",CasaLines(pic,.137,.533,.316,.788,scale));
  }
  public const string Ss="_gdqxdn",Casa="_Bxebxon";
  public static bool Nearby(string key){return key==Ss||key==Casa;}
@@ -189,6 +190,9 @@ internal static class Kakao {
    if(t=="양념잎지")t="양념깻잎지";
    t=Regex.Replace(t,@"(?<=/)세우[짓젓]$","새우젓");
    if(casa){
+    t=t.Replace("삼겹살꽈리고주불고기","삼겹살꽈리고추불고기").Replace("오징억&브로콜리숙회","오징어&브로콜리숙회").Replace("스위트콘김지전","스위트콘김치전");
+    if(t=="과두기")t="깍두기";
+    if(t=="그린섄력드"||t=="그린일력드")t="그린샐러드";
     t=Regex.Replace(t,"김지[공콩]나물국","김치콩나물국");
     t=Regex.Replace(t,"^돼.{1,2}칼미찕$","돼지갈비찜");
     t=Regex.Replace(t,"^수새소역닭경.정.*$","수제소떡닭강정");
