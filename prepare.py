@@ -1,8 +1,9 @@
 """Only publish date-checked menu text and public restaurant links."""
-import json, re, datetime as dt
+import json, os, re, datetime as dt
 from pathlib import Path
 from urllib.request import urlopen
 from zoneinfo import ZoneInfo
+from collect import correct_menu
 
 def version_download(site):
     import shutil
@@ -34,7 +35,8 @@ rows=json.loads(Path('menus.json').read_text())
 assert len(rows)==4
 old=[None]*4
 try:
-    with urlopen('https://szzelln.github.io/gasan-lunch-menus/today.json',timeout=10) as r:
+    feed = os.getenv('MENU_FEED_URL', 'https://szzelln.github.io/gasan-lunch-menus/today.json')
+    with urlopen(feed,timeout=10) as r:
         cached=json.load(r)
         if cached['date']==today and len(cached['list'])==4:old=cached['list']
 except Exception as e:print('No usable cache',type(e).__name__)
@@ -50,6 +52,20 @@ tomorrow=(now.date()+dt.timedelta(days=1)).isoformat()
 ahead=json.loads(Path('tomorrow.json').read_text(encoding='utf8'))
 assert len(ahead)==4
 ahead=[v if valid(v,i,tomorrow) else None for i,v in enumerate(ahead)]
+verified=json.loads(Path('verified.json').read_text(encoding='utf8'))
+for day, meals in ((today, rows), (tomorrow, ahead)):
+    for i, row in enumerate(meals):
+        key = 'donto' if i == 0 else channels[i]
+        checked = verified.get(day, {}).get(key, {})
+        if row and checked.get('post') == row['post'] and (
+                'slide' not in checked or checked['slide'] == row.get('slide')):
+            row.update({field: checked[field] for field in ('menu', 'dinner') if field in checked})
+        elif row is None and i != 0 and valid({**checked, 'date': day}, i, day):
+            row = meals[i] = {**checked, 'date': day}
+        if row:
+            for meal in ('menu', 'dinner'):
+                if meal in row:
+                    row[meal] = correct_menu(row[meal], i)
 doc=dict(date=today,checked=now.strftime('%H:%M'),list=rows,tomorrow=ahead)
 Path('site/today.json').write_text(json.dumps(doc,ensure_ascii=False),encoding='utf8')
 print('STATUS public menus', [bool(v) for v in rows])

@@ -56,7 +56,8 @@ def meal_lines(text,dinner=False):
             continue
         if re.search(end,line,re.I):break
         line=re.sub('^[^가-힣(0-9]+','',line).replace('메실차','매실차').replace('마늘쯤볶음','마늘쫑볶음')
-        if 2<=len(line)<=36 and re.search('[가-힣]{2}',line):foods.extend(line.split(','))
+        if 2<=len(line)<=36 and re.fullmatch(r'[가-힣0-9&/(),+]+',line) and re.search('[가-힣]{2}',line):
+            foods.extend(line.split(','))
     return ' · '.join(filter(None,foods)) if (2 if dinner else 4)<=len(foods)<=20 else ''
 
 def carousel(posts,day=None):
@@ -96,6 +97,74 @@ def ocr(im,rect,scale=1,mode=6):
     im.save(buf,format='PNG')
     return subprocess.check_output(['tesseract','stdin','stdout','-l','kor','--psm',str(mode)],input=buf.getvalue(),timeout=50).decode().strip()
 
+def yoon_line(line):
+    line=re.sub(r'중[화회][미븨비]빔밥','중화비빔밥',line)
+    line=re.sub(r'[계게]란[후부][락라][의이]','계란후라이',line)
+    line=line.replace('등심당수육','등심탕수육').replace('전파래자반','건파래자반')
+    line=re.sub(r'[짜짝][사샤][이의]무[짐침]','짜샤이무침',line)
+    line=re.sub(r'무짐(?=$|[,/&+])','무침',line)
+    line=re.sub(r'김지(?=$|[,/&+])','김치',line)
+    return re.sub(r'/김치(?=$|,)', ',김치',line)
+
+def correct_menu(text, restaurant):
+    foods = []
+    for food in text.split(' · '):
+        if restaurant == 0:
+            food = {'짝두기': '깍두기', '메츄리알곤약조림': '메추리알곤약조림'}.get(food, food)
+            if not re.fullmatch(r'[가-힣0-9&/(),+ ]+', food):
+                continue
+        elif restaurant == 1:
+            food = yoon_line(food).replace(',', ' · ')
+        elif restaurant == 2:
+            food = re.sub(r'(?<=/)세우[짓젓]$', '새우젓', food)
+            food = {'양념잎지': '양념깻잎지',
+                    '썩어된장찌게(감자, 두부)': '섞어된장찌개(감자, 두부)'}.get(food, food)
+        foods.append(food)
+    return ' · '.join(foods)
+
+def casa_menu(media, post, day):
+    # Look at all photos, prioritizing the end of the album.
+    selected = None
+    dinner = None
+    for slide, photo in reversed(list(enumerate(media, 1))):
+        url = photo.get('url', '')
+        if photo.get('type') != 'image' or not re.fullmatch(r'https://[\w.-]+\.kakaocdn\.net/.+', url):
+            continue
+        try:
+            im = Image.open(io.BytesIO(get(url).content)).convert('RGB')
+            for meal, left, right in [('중식', .135, .33), ('석식', .39, .565)]:
+                if (meal == '중식' and selected) or (meal == '석식' and dinner):
+                    continue
+                label = ocr(im, (left, .38, right, .49), 3, 11)
+                if meal not in re.sub(r'\s+', '', label):
+                    continue
+                header = ocr(im, (left, .49, right, .555), 4, 11)
+                if not dated(header, day):
+                    continue
+                text = ocr(im, (left, .525, right, .845), 4, 6)
+                foods = []
+                for raw in text.splitlines():
+                    food = re.sub(r'\s+', '', raw).strip('.,:;|ㅣ')
+                    if re.search('라면|아이스크림|원두|탄산|원산지|변경', food):
+                        break
+                    if (2 <= len(food) <= 28 and '월' not in food
+                            and re.fullmatch(r'[가-힣&/(),+]+', food)):
+                        foods.append(food)
+                if len(foods) < 4:
+                    continue
+                print('Casa menu', post, slide, '/', len(media), meal)
+                if meal == '중식':
+                    selected = dict(item(' · '.join(foods), post, day), slide=slide)
+                else:
+                    dinner = (' · '.join(foods), slide)
+        except (OSError, ValueError, requests.RequestException, subprocess.SubprocessError) as error:
+            print('Casa photo', slide, type(error).__name__)
+        if selected and dinner:
+            break
+    if selected and dinner:
+        selected['dinner'], selected['dinner_slide'] = dinner
+    return selected
+
 def kakao(i,day):
     k=KEYS[i]
     for p in get('https://pf.kakao.com/rocket-web/web/profiles/'+k+'/posts').json()['items'][:4]:
@@ -104,8 +173,14 @@ def kakao(i,day):
         media=p.get('media',[])
         if age not in (0,1) or not media:continue
         caption=' '.join(str(c.get('v','')) for c in p.get('contents',[]) if c.get('t')=='text')
-        if i==3 and (age or len(media)!=1 or not dated(caption,day)):continue
         post='https://pf.kakao.com/'+k+'/'+str(int(p['id']))
+        if i == 3:
+            if re.search(r'\d{1,2}\s*월\s*\d{1,2}\s*일', caption) and not dated(caption, day):
+                continue
+            row = casa_menu(media, post, day)
+            if row:
+                return row
+            continue
         if i==2:
             for photo in media:
                 url=photo.get('url','')
@@ -135,17 +210,6 @@ def kakao(i,day):
                 if dated(title,day) and '점심' in title.replace(' ',''):x=pos;break
             if x is None:continue
             text=ocr(im,(x+.004,.225,x+.496,.79))
-        elif i==3:
-            if abs(im.width/im.height-4/3)>.09:continue
-            text=ocr(im,(.168,.535,.35,.775),3)
-            # Split the lunch column from the adjacent dinner card.
-
-            alternative=ocr(im,(.167,.536,.35,.774),2,11)
-
-            # Check the second pass against the clearer high-resolution print.
-            if '비점' in alternative and '돼지괄비찌' in text:
-                alternative=alternative.replace('비점','돼지갈비찜')
-            if len(re.findall('[가-힣]',alternative))>len(re.findall('[가-힣]',text)): text=alternative
         print('Kakao meal',i,post)
         lines=[re.sub(r'\s','',line) for line in text.splitlines()]
         lines=[x.replace("배주김지","배추김치").replace("샐러드,과일음료","샐러드,과일,음료") for x in lines]
@@ -160,28 +224,14 @@ def kakao(i,day):
             x=x.strip(",:;|.ㅣ").replace(".",", ")
             if x.startswith('(') and ')' not in x:x=x[1:]
             for wrong,right in corrections.items():x=x.replace(wrong,right)
+            if i==1:x=yoon_line(x)
             if 2<=len(x)<40 and re.fullmatch(r'[가-힣0-9&/(),+ ]+',x) and re.search('[가-힣]{2}',x):
                 foods.append(x)
-        if i==3 and '그린샐러드' in foods and '알타리김치' in foods: foods.sort(key=lambda s:s=='알타리김치')
         if len(foods)>=4:
-            row=item(' · '.join(foods).replace('&',' & ').replace(',', ' · ') if i==1 else ' · '.join(foods),post,day)
-            if i==3:
-                try:
-                    for top in (.381,.407,.425):
-                        label=ocr(im,(.393,top,.542,top+.047),5,7)
-                        if '석식' not in re.sub(r'\s+','',label):continue
-                        dinner_text=ocr(im,(.38,top+.141,.568,top+.402),4,6)
-                        dinner=[]
-                        for line in dinner_text.splitlines():
-                            line=re.sub(r'\s+','',line).strip('.,;:|ㅣ')
-                            if re.search('라면|아이스크림|원두|탄산|변경',line):break
-                            line=line.strip('ㅣ').replace('잘순대볶음','찰순대볶음').replace('숫불지킨바베큐','숯불치킨바베큐')
-                            if re.fullmatch(r'[가-힣&/(),+]{2,24}',line):dinner.append(line)
-                        if len(dinner)>=3:
-                            row['dinner']=' · '.join(dinner)
-                            break
-                except (subprocess.SubprocessError,OSError):pass
-            return row
+            menu = ' · '.join(foods)
+            if i == 1:
+                menu = menu.replace('&',' & ').replace(',', ' · ')
+            return item(menu, post, day)
 
 def collect(i,day):
     try:return kakao(i,day) if i else donto(day)
@@ -194,15 +244,4 @@ if __name__=='__main__':
     Path('tomorrow.json').write_text(json.dumps(ahead,ensure_ascii=False),encoding='utf8')
     print('Tomorrow',tomorrow,[bool(x) for x in ahead])
     print('RESULT',[bool(x) for x in rows])
-    # A human-checked transcription only applies to its own date and source.
-    for key,checked in json.loads(Path('verified.json').read_text(encoding='utf8')).get(TODAY.isoformat(),{}).items():
-        i=KEYS.index(key)
-        if i==0 and (not rows[i] or rows[i].get('slide')!=checked.get('slide')):continue
-        if (rows[i] and rows[i]['post']==checked['post']) or (not rows[i] and checked.get('menu')):
-            print('Verified',key,'automatic:',bool(rows[i]),'slide:',(rows[i] or {}).get('slide'))
-            rows[i]={**(rows[i] or {}), **checked, 'date':TODAY.isoformat()}
     with open('menus.json','w') as file:json.dump(rows,file,ensure_ascii=False)
-
-
-
-

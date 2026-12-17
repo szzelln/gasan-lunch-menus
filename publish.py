@@ -6,25 +6,18 @@ from cryptography.hazmat.primitives.asymmetric import padding
 
 url="https://gasan-lunch.steeplilac128.chatgpt.site"
 today=dt.datetime.now(ZoneInfo('Asia/Seoul')).date().isoformat()
-with open('menus.json') as src: rows=json.load(src)
+with open('site/today.json', encoding='utf8') as src: rows=json.load(src)['list']
 assert len(rows)==4
 # Older server accepts only a direct post for Donto.
 if rows[0] and '/p/' not in rows[0]['post']:rows[0]=None
 if rows[0]:rows[0].pop('slide',None)
 for row in rows:
-    if row:row.pop('dinner',None)
+    if row:
+        for field in ('dinner', 'slide', 'dinner_slide'):
+            row.pop(field, None)
 if not any(rows):
     print('STATUS no verifiable menus at this time')
     raise SystemExit(0)
-# Preserve a longer same-day transcription for the exact same photo.
-with urllib.request.urlopen(url+'/api/today',timeout=15) as response:
-    prior=json.load(response)['list']
-for i,v in enumerate(rows):
-    if i==0 or not v:continue
-    old=prior[i]
-    if old and old.get('menu') and old.get('post')==v['post'] and old.get('date')==today and len(old['menu'].split(' · '))>len(v['menu'].split(' · ')):
-        print('STATUS keeping more complete same-day text',i)
-        v['menu']=old['menu']
 key=serialization.load_pem_private_key(os.environ.pop("LUNCH_SIGNER").encode(),password=None)
 def send(values):
     body=json.dumps(dict(date=today,ts=int(time.time()*1000),list=values),ensure_ascii=False).encode()
