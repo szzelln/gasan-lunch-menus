@@ -1,0 +1,16 @@
+{
+  "hosting": {
+    "public": "site",
+    "ignore": ["**/.*", "**/node_modules/**"],
+    "headers": [
+      {
+        "source": "/today.json",
+        "headers": [{"key": "Cache-Control", "value": "no-store"}]
+      },
+      {
+        "source": "/release.json",
+        "headers": [{"key": "Cache-Control", "value": "no-cache"}]
+      }
+    ]
+  }
+}

@@ -295,7 +295,7 @@ class Lunch:Window {
   var timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(15)};timer.Tick+=(o,e)=>Tick();timer.Start();
  }
  public class DailyList { public string date {get;set;} public string @checked {get;set;} public Feed[] list {get;set;} public Feed[] tomorrow {get;set;} }
- const string Site="https://szzelln.github.io/gasan-lunch-menus";
+ const string Site="https://lunch-menus-27257.web.app";
  static DailyList PublicMenus(){
   var req=(HttpWebRequest)WebRequest.Create(Site+"/today.json?m="+DateTime.UtcNow.Ticks/TimeSpan.TicksPerMinute);
   req.Timeout=12000;req.ReadWriteTimeout=12000;req.AllowAutoRedirect=false;

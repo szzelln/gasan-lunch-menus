@@ -35,7 +35,7 @@ rows=json.loads(Path('menus.json').read_text())
 assert len(rows)==4
 old=[None]*4
 try:
-    feed = os.getenv('MENU_FEED_URL', 'https://szzelln.github.io/gasan-lunch-menus/today.json')
+    feed = os.getenv('MENU_FEED_URL', 'https://lunch-menus-27257.web.app/today.json')
     with urlopen(feed,timeout=10) as r:
         cached=json.load(r)
         if cached['date']==today and len(cached['list'])==4:old=cached['list']

@@ -8,11 +8,11 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Web.Script.Serialization;
-[assembly: AssemblyVersion("1.5.4.0")]
-[assembly: AssemblyFileVersion("1.5.4.0")]
+[assembly: AssemblyVersion("1.5.5.0")]
+[assembly: AssemblyFileVersion("1.5.5.0")]
 [assembly: AssemblyProduct("가산급식소")]
 static class Updates {
- const string Site="https://szzelln.github.io/gasan-lunch-menus/";
+ const string Site="https://lunch-menus-27257.web.app/";
  static string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"GasanLunch","releases");
  static Version current=Assembly.GetExecutingAssembly().GetName().Version;
  public static string Label {get{return "v"+current.ToString(3);}}

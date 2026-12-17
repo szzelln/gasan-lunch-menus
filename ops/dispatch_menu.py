@@ -6,7 +6,7 @@ import urllib.error
 import urllib.request
 from zoneinfo import ZoneInfo
 
-PAGES = "https://szzelln.github.io/gasan-lunch-menus/today.json"
+FEED_URL = "https://lunch-menus-27257.web.app/today.json"
 WORKFLOW = "https://api.github.com/repos/szzelln/gasan-lunch-menus/actions/workflows/menu.yml"
 KST = ZoneInfo("Asia/Seoul")
 
@@ -21,7 +21,7 @@ def request(url, token=None, body=None):
 
 def fresh(now):
     try:
-        with request(f"{PAGES}?backup={int(now.timestamp())}") as response:
+        with request(f"{FEED_URL}?backup={int(now.timestamp())}") as response:
             data = json.load(response)
         if data["date"] != str(now.date()):
             return False
