@@ -6,4 +6,4 @@ GitHub 예약 실행이 지연되면 외부 클라우드 예약에서 기존 메
 
 GitHub에서 `szzelln/gasan-lunch-menus`에 한정된 세분화 PAT에 Actions 읽기 및 쓰기 권한을 부여한 뒤, 외부 예약 서비스의 비밀 환경 변수 `GASAN_ACTIONS_TOKEN`에 저장합니다. 기존 로그인 토큰을 재사용하거나 토큰을 소스, 주소 또는 로그에 넣지 않습니다.
 
-예약을 연결한 뒤 외부 서비스의 실행 기록과 공개 `today.json`의 날짜 및 갱신 시각을 대조합니다. 외부에서 예약하더라도 수집과 Pages 배포 자체에는 GitHub Actions 실행 환경이 필요합니다.
+예약을 연결한 뒤 외부 서비스의 실행 기록과 공개 `today.json`의 날짜 및 갱신 시각을 대조합니다. 외부에서 예약하더라도 수집과 Firebase Hosting 배포 자체에는 GitHub Actions 실행 환경이 필요합니다.
