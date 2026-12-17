@@ -122,7 +122,7 @@ def correct_menu(text, restaurant):
         foods.append(food)
     return ' · '.join(foods)
 
-def casa_menu(media, post, day):
+def casa_menu(media, post, day, caption=''):
     # Look at all photos, prioritizing the end of the album.
     selected = None
     dinner = None
@@ -135,11 +135,18 @@ def casa_menu(media, post, day):
             for meal, left, right in [('중식', .135, .33), ('석식', .39, .565)]:
                 if (meal == '중식' and selected) or (meal == '석식' and dinner):
                     continue
-                label = ocr(im, (left, .38, right, .49), 3, 11)
-                if meal not in re.sub(r'\s+', '', label):
+                label = ocr(im, (left+.025, .396, right-.022, .458), 3, 7)
+                header = ocr(im, (left+.022, .503, right-.025, .534), 5, 7)
+                label = re.sub(r'\s+', '', label + header)
+                header = re.sub(r'(월\s*\d{1,2})2(?=\s*[월화수목금토일])', r'\1일', header)
+                has_date = re.search(r'\d{1,2}\s*[월/.]\s*\d{1,2}', header)
+                if meal not in label and not (meal == '중식' and '죠식' in label):
                     continue
-                header = ocr(im, (left, .49, right, .555), 4, 11)
-                if not dated(header, day):
+                if has_date:
+                    if not dated(header, day):
+                        continue
+                elif not dated(caption, day) or '오늘의메뉴' not in re.sub(
+                        r'\s+', '', ocr(im, (.34, .212, .7, .317), 2, 7)):
                     continue
                 text = ocr(im, (left, .525, right, .845), 4, 6)
                 foods = []
@@ -177,7 +184,7 @@ def kakao(i,day):
         if i == 3:
             if re.search(r'\d{1,2}\s*월\s*\d{1,2}\s*일', caption) and not dated(caption, day):
                 continue
-            row = casa_menu(media, post, day)
+            row = casa_menu(media, post, day, caption)
             if row:
                 return row
             continue

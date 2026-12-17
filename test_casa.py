@@ -13,10 +13,10 @@ class CasaAlbum(unittest.TestCase):
             with self.subTest(slide=slide):
                 def read(image, rect, *_):
                     if image != slide:
-                        return '중식' if rect[1] == .38 else '12월 16일'
-                    if rect[1] == .38:
+                        return '중식' if rect[1] == .396 else '12월 16일'
+                    if rect[1] == .396:
                         return '중식' if rect[0] < .2 else '석식'
-                    if rect[1] == .49:
+                    if rect[1] == .503:
                         return '12월 17일'
                     return '백미밥\n김치찌개\n돈가스\n깍두기'
 
