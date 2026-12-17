@@ -132,7 +132,7 @@ def casa_menu(media, post, day, caption=''):
             continue
         try:
             im = Image.open(io.BytesIO(get(url).content)).convert('RGB')
-            for meal, left, right in [('중식', .135, .33), ('석식', .39, .565)]:
+            for meal, left, right in [('석식', .395, .562), ('중식', .143, .313)]:
                 if (meal == '중식' and selected) or (meal == '석식' and dinner):
                     continue
                 label = ocr(im, (left+.025, .396, right-.022, .458), 3, 7)
@@ -140,23 +140,29 @@ def casa_menu(media, post, day, caption=''):
                 label = re.sub(r'\s+', '', label + header)
                 header = re.sub(r'(월\s*\d{1,2})2(?=\s*[월화수목금토일])', r'\1일', header)
                 has_date = re.search(r'\d{1,2}\s*[월/.]\s*\d{1,2}', header)
-                if meal not in label and not (meal == '중식' and '죠식' in label):
+                paired = meal == '중식' and dinner is not None and dinner[1] == slide
+                if (meal not in label and not (meal == '중식' and '죠식' in label)
+                        and not paired):
                     continue
                 if has_date:
                     if not dated(header, day):
                         continue
-                elif not dated(caption, day) or '오늘의메뉴' not in re.sub(
-                        r'\s+', '', ocr(im, (.34, .212, .7, .317), 2, 7)):
+                elif not paired and (not dated(caption, day) or '오늘의메뉴' not in re.sub(
+                        r'\s+', '', ocr(im, (.34, .212, .7, .317), 2, 7))):
                     continue
-                text = ocr(im, (left, .525, right, .845), 4, 6)
-                foods = []
-                for raw in text.splitlines():
-                    food = re.sub(r'\s+', '', raw).strip('.,:;|ㅣ')
-                    if re.search('라면|아이스크림|원두|탄산|원산지|변경', food):
+                for scale, mode in [(4, 6), (3, 11)]:
+                    text = ocr(im, (left, .533, right, .798), scale, mode)
+                    foods = []
+                    for raw in text.splitlines():
+                        food = re.sub(r'\s+', '', raw).strip('.,:;|ㅣ')
+                        if re.search('라면|아이스크림|원두|탄산|원산지|변경', food):
+                            break
+                        if (2 <= len(food) <= 28 and '월' not in food
+                                and re.fullmatch(r'[가-힣&/(),+]+', food)):
+                            foods.append(food)
+                    if len(foods) >= 4:
                         break
-                    if (2 <= len(food) <= 28 and '월' not in food
-                            and re.fullmatch(r'[가-힣&/(),+]+', food)):
-                        foods.append(food)
+                print('Casa candidate', slide, meal, 'date', bool(has_date), 'menu lines', len(foods))
                 if len(foods) < 4:
                     continue
                 print('Casa menu', post, slide, '/', len(media), meal)
