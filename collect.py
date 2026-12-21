@@ -80,6 +80,35 @@ def meal_lines(text,dinner=False):
             foods.extend(line.split(','))
     return ' · '.join(filter(None,foods)) if (2 if dinner else 4)<=len(foods)<=20 else ''
 
+def donto_columns(im,day,post,slide):
+    # A two-day board uses separate dated columns and horizontal meal labels.
+    matches=[]
+    for offset in (0,.445):
+        header=re.sub(r'\s+','',ocr(im,(offset+.12,.10,offset+.48,.158),2,7))
+        label=re.findall(r'(?<!\d)(\d{1,2})\.(\d{1,2})\(([월화수목금토일])요일\)',header)
+        if (len(label)==1 and tuple(map(int,label[0][:2]))==(day.month,day.day)
+                and label[0][2]=='월화수목금토일'[day.weekday()]):
+            matches.append(offset)
+    if len(matches)!=1:
+        return None
+    x=matches[0]
+    row=dict(item('',post,day),slide=slide)
+    for field,marker,top,bottom,start,end in [('menu','중식',.264,.304,.32,.674),
+                                              ('dinner','석식',.746,.78,.80,1)]:
+        heading=ocr(im,(x+.11,top,x+.245,bottom),2,7)
+        if marker not in re.sub(r'\s+','',heading):
+            continue
+        body=ocr(im,(x+.09,start,x+.486,end),2)
+        if field in closures(body):
+            row.setdefault('closed',[]).append(field)
+            continue
+        value=meal_lines(marker+'\n'+body,field=='dinner')
+        if value:
+            row[field]=value
+    if row['menu'] or row.get('dinner') or row.get('closed'):
+        return row
+    issue('unreadable',slide=slide)
+
 def carousel(posts,day=None):
     day=day or TODAY
     # Pinned posts may precede the newest post. Choose before checking any photos.
@@ -98,9 +127,13 @@ def carousel(posts,day=None):
             title=ocr(im,(0,.03,1,.097),1,7)
             titles.append(title)
             print('Donto title',post['shortcode'],slide,repr(title[:60]))
-            if not dated(title,day) or not re.search(r'월\s*\d{1,2}\s*일',title):continue
-            row=item('', 'https://www.instagram.com/donto_gasan/p/'+post['shortcode']+'/',day)
-            row['slide']=slide
+            link='https://www.instagram.com/donto_gasan/p/'+post['shortcode']+'/'
+            if not re.search(r'월\s*\d{1,2}\s*일',title):
+                paired=donto_columns(im,day,link,slide)
+                if paired:return paired
+                continue
+            if not dated(title,day):continue
+            row=dict(item('',link,day),slide=slide)
             for field, rect in [('menu',(0,0,1,.69)), ('dinner',(0,.56,1,1))]:
                 try:
                     text=ocr(im,rect)

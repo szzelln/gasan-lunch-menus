@@ -33,3 +33,16 @@ class LatestPost(unittest.TestCase):
         self.assertIsNone(self.read(['12월 15일', '2025년 12월 16일']))
         self.assertIsNone(self.read(['12월 16일', '석식\n저녁메뉴', '', '12월 17일']))
         self.assertIsNone(collect.carousel([]))
+
+    def test_two_day_board(self):
+        labels=['12.21 (월요일)','12.22 (화요일)']
+        for day in (21,22):
+            with patch.object(collect,'ocr',side_effect=labels+['중 식','잡곡밥\n감자탕\n샐러드\n배추김치','석 식','만두전골\n석박지']) as read:
+                row=collect.donto_columns(None,datetime.date(2026,12,day),'post',1)
+                self.assertEqual(row['dinner'],'만두전골 · 석박지')
+                self.assertEqual(row['menu'],'잡곡밥 · 감자탕 · 샐러드 · 배추김치')
+                self.assertEqual(read.call_args_list[3].args[1][0]>.5,day==22)
+        for headers in [labels,[labels[0],labels[0]],['12.21 (화요일)','']]:
+            with patch.object(collect,'ocr',side_effect=headers):
+                target=23 if headers==labels else 21
+                self.assertIsNone(collect.donto_columns(None,datetime.date(2026,12,target),'post',1))

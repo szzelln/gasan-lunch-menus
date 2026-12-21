@@ -33,10 +33,10 @@
   },
   "2026-12-21": {
     "donto": {
-      "post": "https://www.instagram.com/donto_gasan/p/DhEnDfbE0c7/",
-      "slide": 2,
-      "menu": "순살우거지감자탕 · 고기소두부구이 · 순살후라이드 · 감자채볶음 · 과일 · 그린샐러드 · 김치 · 매실차",
-      "dinner": "만두전골 · 석박지 · 계절반찬"
+      "post": "https://www.instagram.com/donto_gasan/p/DhMVlFLk7Ao/",
+      "slide": 1,
+      "menu": "순살우거지감자탕 · 고기소스두부구이 · 순살후라이드 · 감자채볶음 · 과일/김 · 그린샐러드 · 김치 · 매실차",
+      "dinner": "만두전골 · 석박지 · 계절반찬 2종 · 김치"
     },
     "_gdqxdn": {
       "post": "https://pf.kakao.com/_gdqxdn/115671254",
@@ -55,6 +55,14 @@
       "column": "right",
       "image_sha256": "b372fa7eb37f15da3cd53908df1b51ccf2aef02c612ad7ed00e5a5d290272255",
       "menu": "소고기쌀국수 · 지코바치킨 · 잡채말이어묵볶음 · 감자채볶음 · 계절나물 · 국내산배추김치 · 샐러드 · 과일 · 음료"
+    }
+  },
+  "2026-12-22": {
+    "donto": {
+      "post": "https://www.instagram.com/donto_gasan/p/DhMVlFLk7Ao/",
+      "slide": 1,
+      "menu": "매콤제육볶음 · 배추된장국 · 부대햄우동볶음 · 콩나물무침 · 붕붕팥팥 & 붕어빵 · 그린샐러드 · 김치 · 매실차",
+      "dinner": "갈치조림 · 김 · 계절반찬 2종 · 김치"
     }
   }
 }
