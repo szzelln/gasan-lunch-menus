@@ -3,7 +3,7 @@ import json, os, re, sys, datetime as dt
 from pathlib import Path
 from urllib.request import urlopen
 from zoneinfo import ZoneInfo
-from collect import correct_menu, KEYS
+from collect import correct_menu, KEYS, YOON
 
 def version_download(site):
     import shutil
@@ -43,6 +43,11 @@ def clean(value, key):
 def photo(row, key, meal):
     return row.get('dinner_slide' if meal == 'dinner' and key != 'donto' else 'slide')
 
+def same_photo(row, base, key, meal, slide):
+    if row.get('post') != base['post'] or photo(row,key,meal) != slide:
+        return False
+    return key != YOON or all(row.get(k)==base.get(k) for k in ('column','image_sha256'))
+
 def merge(key, day, fresh, old, checked):
     if not valid_source(old, key, day):
         old = None
@@ -55,7 +60,7 @@ def merge(key, day, fresh, old, checked):
             field in checked and checked[field] != '' and not clean(checked[field],key)
             for field in MEALS)):
         raise ValueError('Invalid review for '+key)
-    base = fresh or old or (review if checked and key != 'donto' else None)
+    base = fresh or old or (review if checked and key not in ('donto',YOON) else None)
     if not base:
         return None
     # A separate cancellation notice can withdraw dinner without changing
@@ -67,6 +72,10 @@ def merge(key, day, fresh, old, checked):
     if old and old['post'] == base['post']:
         closed.update(field for field in old.get('closed', []) if not base.get(field))
     result = dict(date=day, post=base['post'], menu='')
+    if key == YOON and 'column' in base:
+        if base['column'] not in ('left','right') or not re.fullmatch('[0-9a-f]{64}',base.get('image_sha256','')):
+            raise ValueError('Invalid Yoon image identity')
+        result.update(column=base['column'],image_sha256=base['image_sha256'])
     if closed:
         result['closed'] = sorted(closed)
 
@@ -85,12 +94,11 @@ def merge(key, day, fresh, old, checked):
                 print('::warning::Conflicting closure', key,day,meal)
             continue
         value = clean(base.get(meal),key)
-        if old and old['post'] == base['post'] and photo(old,key,meal) == slide:
+        if old and same_photo(old,base,key,meal,slide):
             previous = clean(old.get(meal),key)
             if previous and (not value or len(previous.split(' · ')) > len(value.split(' · '))):
                 value = previous
-        if (meal in checked and checked['post'] == base['post']
-                and photo(checked,key,meal) == slide):
+        if meal in checked and same_photo(checked,base,key,meal,slide):
             value = clean(checked[meal],key)
         if value:
             result[meal] = value

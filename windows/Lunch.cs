@@ -20,7 +20,7 @@ public class Shop {
  public bool star,manual;
 }
 public class Feed {
- public string dinner;
+ public string dinner,column;
  public string[] closed;
  public int slide;
  public string date,menu,name,post,photo,reason;
@@ -291,7 +291,7 @@ class Lunch:Window {
   WindowChrome.SetResizeGripDirection(grip,ResizeGripDirection.BottomRight);
   footer.Children.Add(grip);DockPanel.SetDock(footer,Dock.Bottom);root.Children.Add(footer);
   root.Children.Add(new ScrollViewer{Content=cards,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});
-  Draw();Loaded+=(o,e)=>{Refresh();CheckRelease(false);};
+  Draw();Loaded+=(o,e)=>{Refresh();CheckRelease(false,true);};
   var checkTimer=new DispatcherTimer{Interval=TimeSpan.FromHours(6)};
   checkTimer.Tick+=(o,e)=>CheckRelease(false);checkTimer.Start();
   var timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(15)};timer.Tick+=(o,e)=>Tick();timer.Start();
@@ -349,18 +349,47 @@ class Lunch:Window {
   return true;
  }
  Button releaseButton;
- async void CheckRelease(bool manual){
-  if(!releaseButton.IsEnabled)return;
+ bool restartForUpdate;
+ async void CheckRelease(bool manual,bool startup=false){
+  if(!releaseButton.IsEnabled||restartForUpdate)return;
   releaseButton.IsEnabled=false;
-  string message;
+  bool installing=false;
   try{
-   bool ready=await Task.Run(()=>Updates.Check());
-   releaseButton.Content=ready?"업데이트 준비됨":Updates.Label;
-   message=ready?"창을 닫고 다시 열면 새 버전으로 실행됩니다.":"최신 버전입니다.";
-  }catch{message="업데이트를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.";}
-  releaseButton.ToolTip=message+" (클릭하여 다시 확인)";
-  releaseButton.IsEnabled=true;
-  if(manual && IsVisible)MessageBox.Show(this,message,"직딩급식표 "+Updates.Label);
+   var offer=await Task.Run(()=>Updates.Check());
+   if(!IsVisible)return;
+   if(offer==null){
+    releaseButton.Content=Updates.Label;
+    releaseButton.ToolTip="앱 업데이트 확인";
+    if(manual)MessageBox.Show(this,"최신 버전입니다.",Title);
+    return;
+   }
+   releaseButton.Content="업데이트 "+offer.Label;
+   releaseButton.ToolTip="클릭하여 업데이트";
+   if(!manual&&!startup)return;
+   var prompt="직딩급식표 "+offer.Label+" 업데이트가 있습니다. 지금 업데이트하시겠어요?\n\n"+
+    "확인을 누르면 다운로드와 검증을 마친 뒤 앱이 자동으로 종료되고 새 버전으로 다시 열립니다.\n"+
+    "취소하면 현재 버전을 계속 사용합니다.";
+   if(MessageBox.Show(this,prompt,"직딩급식표 업데이트",MessageBoxButton.OKCancel,
+                       MessageBoxImage.Information,MessageBoxResult.Cancel)!=MessageBoxResult.OK)return;
+   installing=true;
+   IsEnabled=false;
+   releaseButton.Content="업데이트 중…";
+   await Task.Run(()=>offer.Install());
+   if(!IsVisible)return;
+   restartForUpdate=true;
+   Application.Current.Shutdown();
+  }catch{
+   restartForUpdate=false;
+   releaseButton.Content=Updates.Label;
+   var message=installing?"업데이트를 완료하지 못했습니다. 현재 버전을 계속 사용합니다.":"업데이트를 확인하지 못했습니다.";
+   releaseButton.ToolTip=message+" (클릭하여 다시 확인)";
+   if(IsVisible&&(manual||installing))MessageBox.Show(this,message+"\n버전 버튼에서 다시 시도해 주세요.",Title);
+  }finally{
+   if(!restartForUpdate){
+    if(installing)IsEnabled=true;
+    releaseButton.IsEnabled=true;
+   }
+  }
  }
  async void Refresh(){
   if(busy)return;busy=true;var start=Now;lastCheck=start;time.Text="오늘 메뉴 확인 중…";
@@ -601,6 +630,10 @@ class Lunch:Window {
    }catch(Exception ex){File.WriteAllText("work/check.txt",ex.ToString());return 14;}
   }
   if(args.Length>0 && args[0]=="test"){
+   var monday=new DateTime(2026,12,21);
+   if(!Kakao.YoonWindow(monday.AddDays(-3),monday)||!Kakao.YoonWindow(monday.AddDays(-7),monday)||
+      Kakao.YoonWindow(monday.AddDays(-8),monday)||Kakao.YoonWindow(monday.AddDays(1),monday))return 35;
+   if(Kakao.CorrectYoon("소고기쏼국수 · 지코바지코! · 잡재말의억묵볶음 · 감자재볶음")!="소고기쌀국수 · 지코바치킨 · 잡채말이어묵볶음 · 감자채볶음")return 36;
    if(Kakao.CorrectYoon("중화미빔밥 · 계란후락의 · 짜샤이무짐/김지 · 탕수육/소스")!="중화비빔밥 · 계란후라이 · 짜샤이무침 · 김치 · 탕수육/소스")return 28;
    var d=new DateTime(2026,12,15);if(Slot(d.AddMinutes(479))!=-1||Slot(d.AddHours(8))!=-1||Slot(d.AddHours(9))!=0||Slot(d.AddHours(13))!=8||Slot(d.AddMinutes(990))!=9||Slot(d.AddMinutes(1050))!=10||Slot(d.AddMinutes(1141))!=-1||Slot(d.AddMinutes(781))!=-1)return 21;string s="수집일시 : 12월15일(화) 10:37 <img alt='메뉴 사진'>국/밥 8,000 원";
    if(Feed.Parse(s,d)==null||Feed.Parse(s,d.AddDays(1))!=null||Feed.Parse(s+"샘플",d)!=null||Valid("file:///C:/x"))return 2;
@@ -631,10 +664,21 @@ class Lunch:Window {
    var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));using(var fs=File.Create("work/ui.png"))png.Save(fs);
    return 0;
   }
+  Lunch window;
   using(var mutex=new System.Threading.Mutex(true,"GasanLunchPersonalWidget",out created)){
    if(!created)return 0;
-   try{new Application().Run(new Lunch());}catch(Exception e){MessageBox.Show(e.Message,"가산 점심");return 1;}
-  }return 0;
+   try{
+    var app=new Application();
+    window=new Lunch();
+    app.Run(window);
+   }catch(Exception e){MessageBox.Show(e.Message,"직딩급식표");return 1;}
+  }
+  // Release the single-instance mutex before starting the verified executable.
+  if(window.restartForUpdate&&!Updates.LaunchCached()){
+   MessageBox.Show("새 버전을 열지 못했습니다. 직딩급식표를 다시 실행해 주세요.","직딩급식표 업데이트");
+   return 1;
+  }
+  return 0;
  }
  static bool created;
 }

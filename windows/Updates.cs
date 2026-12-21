@@ -8,8 +8,8 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Web.Script.Serialization;
-[assembly: AssemblyVersion("1.5.7.0")]
-[assembly: AssemblyFileVersion("1.5.7.0")]
+[assembly: AssemblyVersion("1.5.8.0")]
+[assembly: AssemblyFileVersion("1.5.8.0")]
 [assembly: AssemblyProduct("직딩급식표")]
 static class Updates {
  const string Site="https://lunch-menus-27257.web.app/";
@@ -89,24 +89,41 @@ static class Updates {
    Directory.Move(tmp,dir);
   }finally{if(Directory.Exists(tmp))Directory.Delete(tmp,true);}
  }
- public static bool Check(){
-  var raw=Fetch("release.json",8192);
-  var r=Verify(raw);
-  if(new Version(r.version)>current){
-   var ready=Installed();
-   if(ready==null||new Version(Path.GetFileName(Path.GetDirectoryName(ready)))<new Version(r.version))
-    Stage(raw,Fetch("JikdingGeupsikpyo-Windows.zip",16777216));
+ public sealed class Offer {
+  readonly byte[] manifest;
+  readonly Version target;
+  public string Label {get{return "v"+target.ToString(3);}}
+  public Offer(byte[] raw){
+   manifest=raw;
+   target=new Version(Verify(raw).version);
   }
-  return Installed()!=null;
+  public bool IsNew {get{return target>current;}}
+  public void Install(){
+   if(!IsNew)throw new InvalidDataException();
+   var ready=Installed();
+   if(ready==null||new Version(Path.GetFileName(Path.GetDirectoryName(ready)))<target)
+    Stage(manifest,Fetch("JikdingGeupsikpyo-Windows.zip",16777216));
+   if(Installed()==null)throw new InvalidDataException();
+  }
+ }
+ public static Offer Check(){
+  var offer=new Offer(Fetch("release.json",8192));
+  return offer.IsNew?offer:null;
  }
  public static int Test(bool live){
   root=Path.GetFullPath("work/test/"+Guid.NewGuid().ToString("N"));
   try{
    current=new Version(1,0,0,0);
-   if(live)return Check() && Installed()!=null?0:70;
+   if(live){
+    var offer=Check();
+    if(offer==null||Installed()!=null)return 70;
+    offer.Install();
+    return Installed()!=null?0:70;
+   }
    var raw=File.ReadAllBytes("work/menu-cloud/site/release.json");
    var zip=File.ReadAllBytes("work/menu-cloud/site/GasanLunch-Windows.zip");
    var r=Verify(raw);
+   if(!new Offer(raw).IsNew||Installed()!=null)return 78;
    try{Verify(Encoding.ASCII.GetBytes(Encoding.ASCII.GetString(raw).Replace(r.version,"9.0.0.0")));return 71;}catch(InvalidDataException){}
    using(var ms=new MemoryStream()){
     using(var z=new ZipArchive(ms,ZipArchiveMode.Create,true))using(var s=z.CreateEntry("Lunch.exe").Open())s.WriteByte(0);
@@ -115,7 +132,7 @@ static class Updates {
    Stage(raw,zip);var path=Installed();if(path==null)return 73;
    File.AppendAllText(path,"corrupted");if(Installed()!=null)return 74;
    Stage(raw,zip);if(Installed()==null)return 75;
-   current=new Version(r.version);return Installed()==null?0:76;
+   current=new Version(r.version);return !new Offer(raw).IsNew&&Installed()==null?0:76;
   }catch(Exception e){File.WriteAllText("work/update-error.txt",e.ToString());return 77;}
   finally{if(Directory.Exists(root))Directory.Delete(root,true);}
  }

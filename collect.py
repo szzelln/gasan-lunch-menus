@@ -1,5 +1,6 @@
 """Fetch publicly listed menus only. Never use a personal login or cookies."""
 import datetime as dt
+import hashlib
 import io, re, subprocess, concurrent.futures, requests, json, time
 from pathlib import Path
 from functools import lru_cache
@@ -132,6 +133,9 @@ def ocr(im,rect,scale=1,mode=6):
     return subprocess.check_output(['tesseract','stdin','stdout','-l','kor','--psm',str(mode)],input=buf.getvalue(),timeout=50).decode().strip()
 
 def yoon_line(line):
+    line=line.replace('지코바지킨','지코바치킨').replace('감자재볶음','감자채볶음')
+    line=line.replace('소고기쏼국수','소고기쌀국수').replace('잡재말의억묵볶음','잡채말이어묵볶음')
+    line=line.replace('비빔야재소면','비빔야채소면')
     line=re.sub(r'중[화회][미븨비]빔밥','중화비빔밥',line)
     line=re.sub(r'[계게]란[후부][락라][의이]','계란후라이',line)
     line=line.replace('등심당수육','등심탕수육').replace('전파래자반','건파래자반')
@@ -226,9 +230,116 @@ def casa_menu(media, post, day, caption=''):
         selected['dinner'], selected['dinner_slide'] = dinner
     return selected
 
+YOON = '_aKxdLs'
+YOON_DATE = re.compile(r'(?<!\d)(?:(20\d\d)[년./-])?(\d{1,2})[월./-](\d{1,2})(?!\d)일?(?:\(([월화수목금토일])\)?)?')
+
+def yoon_date(text, day):
+    matches = YOON_DATE.findall(re.sub(r'\s+', '', text))
+    if len(matches) != 1:
+        return False
+    year, month, number, weekday = matches[0]
+    return ((not year or int(year) == day.year) and int(month) == day.month
+            and int(number) == day.day and (not weekday or weekday == '월화수목금토일'[day.weekday()]))
+
+def yoon_column(headers, day):
+    hits = [i for i, text in enumerate(headers) if yoon_date(text, day)
+            and '점심' in re.sub(r'\s+', '', text) and not re.search('저녁|석식', text)]
+    if len(hits) > 1:
+        raise ValueError('conflicting lunch columns')
+    return hits[0] if hits else None
+
+@lru_cache(maxsize=12)
+def yoon_headers(url):
+    data = get(url).content
+    im = Image.open(io.BytesIO(data)).convert('RGB')
+    if not im.height <= im.width <= 1.6*im.height:
+        return ()
+    return tuple(ocr(im,(pos+.01,.123,pos+.49,.208),1.25,7) for pos in (0,.5))
+
+def yoon_menu(posts, day):
+    public = sorted((p for p in posts if p.get('status')=='published'
+                     and not p.get('is_private') and not p.get('unlisted')),
+                    key=lambda p:p['published_at'], reverse=True)
+    photos = 0
+    scanned = 0
+    for n,p in enumerate(public[:8],1):
+        age = (TODAY-dt.datetime.fromtimestamp(p['published_at']/1000,KST).date()).days
+        if age < 0:
+            continue
+        if age > 7:
+            print('Yoon outside 7 days',day,n)
+            break
+        scanned += 1
+        post = 'https://pf.kakao.com/'+YOON+'/'+str(int(p['id']))
+        caption = '\n'.join(str(c.get('v','')) for c in p.get('contents',[]) if c.get('t')=='text')
+        if yoon_date(caption,day):
+            closed = closures(YOON_DATE.sub('',re.sub(r'[ \t]', '', caption)))
+            if 'menu' in closed:
+                return dict(item('',post,day),closed=closed)
+        candidate = None
+        for slide,photo in enumerate(p.get('media') or [],1):
+            url = photo.get('url','')
+            if photo.get('type')!='image' or not re.fullmatch(r'https://[\w.-]+\.kakaocdn\.net/.+',url):
+                continue
+            if photos >= 12:
+                print('Yoon image limit',day,n,photos)
+                return candidate
+            photos += 1
+            try:
+                headers = yoon_headers(url)
+            except (OSError, ValueError, requests.RequestException, subprocess.SubprocessError) as error:
+                issue(type(error).__name__,'menu',slide)
+                continue
+            try:
+                col = yoon_column(headers,day)
+            except ValueError:
+                issue('conflicting lunch columns','menu',slide)
+                return None
+            if col is None:
+                continue
+            print('Yoon matched',day,n,post,slide,col,photos)
+            data = get(url).content
+            digest = hashlib.sha256(data).hexdigest()
+            if candidate:
+                if candidate['image_sha256'] == digest:
+                    continue
+                issue('conflicting lunch photos','menu',slide)
+                return None
+            pos = col/2
+            im = Image.open(io.BytesIO(data)).convert('RGB')
+            for scale in (1,1.25):
+                try:
+                    text = ocr(im,(pos+.004,.225,pos+.496,.79),scale)
+                except (OSError,subprocess.SubprocessError) as error:
+                    issue(type(error).__name__,'menu',slide)
+                    continue
+                if 'menu' in closures(text):
+                    return dict(item('',post,day),closed=['menu'])
+                foods = []
+                for line in text.splitlines():
+                    line = re.sub(r'\s','',line).strip(',:;|.ㅣ')
+                    line = yoon_line(line.replace('배주김지','배추김치').replace('배추김지','배추김치')
+                                     .replace('샐러드,과일음료','샐러드,과일,음료').replace('잔지국수','잔치국수'))
+                    if re.fullmatch(r'[가-힣0-9&/(),+]{2,39}',line) and re.search('[가-힣]{2}',line):
+                        foods.append(line)
+                if len(foods)>=4 and not re.search('석식|저녁|DINNER',text,re.I):
+                    menu = ' · '.join(foods).replace('&',' & ').replace(',', ' · ')
+                    candidate = dict(item(menu,post,day),slide=slide,column=('left','right')[col],image_sha256=digest)
+                    break
+            if not candidate:
+                issue('unreadable','menu',slide)
+                return None
+        if candidate:
+            return candidate
+    print('Yoon no matching lunch',day,scanned,photos,'post limit' if len(public)>8 and scanned==8 else '')
+    return None
+
 def kakao(i,day):
     k=KEYS[i]
-    for p in get('https://pf.kakao.com/rocket-web/web/profiles/'+k+'/posts').json()['items'][:4]:
+    posts=get('https://pf.kakao.com/rocket-web/web/profiles/'+k+'/posts').json()['items']
+    if k==YOON:
+        return yoon_menu(posts,day)
+    for p in posts[:4]:
         if p.get('status')!='published' or p.get('is_private') or p.get('unlisted'):continue
         age=(TODAY-dt.datetime.fromtimestamp(p['published_at']/1000,KST).date()).days
         media=p.get('media',[])
@@ -272,22 +383,6 @@ def kakao(i,day):
             else:
                 if not readable:issue('empty OCR')
                 continue
-        else:
-            url=media[0]['url']
-            if not re.match(r'^https://[\w.-]+\.kakaocdn\.net/',url):continue
-            im=Image.open(io.BytesIO(get(url).content)).convert('RGB')
-        if i==1:
-            x=None
-            titles=[]
-            for pos in [0,.5]:
-                title=ocr(im,(pos+.01,.123,pos+.49,.208),1,7)
-                titles.append(title)
-                print('Kakao',i,repr(title))
-                if dated(title,day) and '점심' in title.replace(' ',''):x=pos;break
-            if x is None:
-                if not any(titles):issue("empty OCR","menu")
-                continue
-            text=ocr(im,(x+.004,.225,x+.496,.79))
         if re.search(r'석식|저녁|DINNER',text,re.I) or (i==2 and re.search('석식|저녁',block[header])):
             issue('unverified meal layout')
             continue
@@ -305,13 +400,10 @@ def kakao(i,day):
             x=x.strip(",:;|.ㅣ").replace(".",", ")
             if x.startswith('(') and ')' not in x:x=x[1:]
             for wrong,right in corrections.items():x=x.replace(wrong,right)
-            if i==1:x=yoon_line(x)
             if 2<=len(x)<40 and re.fullmatch(r'[가-힣0-9&/(),+ ]+',x) and re.search('[가-힣]{2}',x):
                 foods.append(x)
         if len(foods)>=4:
             menu = ' · '.join(foods)
-            if i == 1:
-                menu = menu.replace('&',' & ').replace(',', ' · ')
             row=item(menu,post,day)
             if closed:row['closed']=closed
             return row

@@ -69,6 +69,11 @@ internal static class Kakao {
   using(var m=new MemoryStream()){enc.Save(m);return m.ToArray();}
  }
  public static string Photo(byte[] bytes,DateTime today,bool yoon){
+  int column;
+  return Photo(bytes,today,yoon,out column);
+ }
+ static string Photo(byte[] bytes,DateTime today,bool yoon,out int column){
+  column=-1;
   var result=Recognize(bytes);
   var pic=new BitmapImage();pic.BeginInit();pic.CacheOption=BitmapCacheOption.OnLoad;pic.StreamSource=new MemoryStream(bytes);pic.EndInit();pic.Freeze();
   int width=pic.PixelWidth,height=pic.PixelHeight;
@@ -80,15 +85,18 @@ internal static class Kakao {
    dates++;
    var match=Regex.Match(key,pattern);
    if(!match.Success || (match.Groups["year"].Success&&match.Groups["year"].Value!=today.Year.ToString()))continue;
-   if(yoon&&!key.Contains("점심"))continue;
+   if(yoon&&(!key.Contains("점심")||key.Contains("저녁")||key.Contains("석식")||
+      words[0].BoundingRect.Y>height*.22||Regex.Matches(key,@"(?<!\d)\d{1,2}[월./-]\d{1,2}(?!\d)").Count!=1))continue;
    var dow=Regex.Match(key,@"\(([월화수목금토일])");
    if(dow.Success&&dow.Groups[1].Value!="일월화수목금토"[(int)today.DayOfWeek].ToString())continue;
    hits.Add(words[0].BoundingRect.X);
   }
+  if(yoon&&hits.Count>1)column=-2;
   if(hits.Count!=1)return null;
   if(yoon){
-   if(dates!=2||width<height||width>height*1.6)return null;
-   int left=hits[0]<width/2?0:(width+1)/2;
+   if(width<height||width>height*1.6)return null;
+   column=hits[0]<width/2?0:1;
+   int left=column==0?0:(width+1)/2;
    return Convert.ToBase64String(Encode(new CroppedBitmap(pic,new System.Windows.Int32Rect(left,0,width/2,height))));
   }
   if(dates!=1||!Regex.IsMatch(result.Text,"메뉴|식단|중식|점심|한식|김치")||Regex.IsMatch(result.Text,"석식|저녁"))return null;
@@ -111,6 +119,12 @@ internal static class Kakao {
  // Normalize recurring Korean OCR errors on the two-column lunch form.
  public static string CorrectYoon(string text){
   if(string.IsNullOrEmpty(text))return text;
+  text=text.Replace("소고기쏼국수","소고기쌀국수").Replace("지코바지킨","지코바치킨")
+   .Replace("지코바지코!","지코바치킨").Replace("잡재말의억묵볶음","잡채말이어묵볶음")
+   .Replace("감자재볶음","감자채볶음").Replace("비빔야재소면","비빔야채소면");
+  text=text.Replace("때없는감자탕","뼈없는감자탕").Replace("집계다리튀김","집게다리튀김")
+   .Replace("의장우의버Ei장조림","이장우의버터장조림").Replace("미빔약재소면","비빔야채소면")
+   .Replace("비빔약재소면","비빔야채소면");
   text=Regex.Replace(text,"중[화회][미븨비]빔밥","중화비빔밥");
   text=Regex.Replace(text,"[계게]란[후부][락라][의이]","계란후라이");
   text=text.Replace("등심당수육","등심탕수육").Replace("잔지국수","잔치국수");
@@ -204,10 +218,59 @@ internal static class Kakao {
   }
   return foods.Count>=3?string.Join(" · ",foods.Select(v=>v.Replace("·",", "))):null;
  }
+ internal static bool YoonWindow(DateTime published,DateTime day){
+  return published.Date<=day.Date&&published.Date>=day.Date.AddDays(-7);
+ }
+ static Feed YoonPosts(IEnumerable<Item> posts,DateTime today){
+  int photos=0;
+  foreach(var p in posts.Where(p=>p.status=="published"&&!p.is_private&&!p.unlisted)
+                        .OrderByDescending(p=>p.published_at).Take(8)){
+   var day=new DateTime(1970,1,1).AddMilliseconds(p.published_at).AddHours(9).Date;
+   if(!YoonWindow(day,today))continue;
+   var caption=string.Join("\n",(p.contents??new Content[0]).Where(c=>c.t=="text").Select(c=>c.v as string));
+   var compact=Regex.Replace(caption,@"[ \t]","");
+   string pattern=@"(?<!\d)(?:(20\d\d)[년./-])?(\d{1,2})[월./-](\d{1,2})(?!\d)일?(?:\(([월화수목금토일])\))?";
+   var dates=Regex.Matches(compact,pattern);
+   if(dates.Count==1){
+    var m=dates[0];
+    if((!m.Groups[1].Success||m.Groups[1].Value==today.Year.ToString())&&
+       int.Parse(m.Groups[2].Value)==today.Month&&int.Parse(m.Groups[3].Value)==today.Day&&
+       (!m.Groups[4].Success||m.Groups[4].Value=="일월화수목금토"[(int)today.DayOfWeek].ToString())&&
+       Regex.IsMatch(compact.Remove(m.Index,m.Length),@"(?m)^(?:휴무|(?:점심|중식)(?:은|는)?[:：]?(?:휴무|미운영|없음|미제공|취소|운영하지않습니다))[.!]?\r?$"))
+     return new Feed{reason="점심 미제공"};
+   }
+   Feed candidate=null;
+   int slide=0;
+   foreach(var image in p.media??new Media[0]){
+    slide++;
+    if(image.type!="image"||!Regex.IsMatch(image.url??"",@"^https://[a-z0-9.-]+\.kakaocdn\.net/"))continue;
+    if(photos>=12)return candidate??new Feed{reason="사진 검색 한도 내 점심 미확인"};
+    photos++;
+    try{
+     int column;
+     var photo=Photo(Get(image.url,8000000),today,true,out column);
+     if(column==-2)return new Feed{reason="점심 날짜 중복 · 원문 확인"};
+     if(photo==null)continue;
+     var menu=MenuText(photo);
+     if(menu==null)return new Feed{reason="점심 인식 불가 · 원문 확인"};
+     if(candidate!=null){
+      if(candidate.menu!=menu||candidate.column!=(column==0?"left":"right"))
+       return new Feed{reason="점심 사진 불일치 · 원문 확인"};
+      continue;
+     }
+     candidate=new Feed{date=today.ToString("yyyy-MM-dd"),menu=menu,slide=slide,
+      column=column==0?"left":"right",post="https://pf.kakao.com/_aKxdLs/"+p.id};
+    }catch(WebException){}catch(IOException){}catch(ArgumentException){}catch(FileFormatException){}
+   }
+   if(candidate!=null)return candidate;
+  }
+  return new Feed{reason="오늘 점심 식단 미확인"};
+ }
  public static Feed Read(string channel,DateTime today){
   var raw=Get("https://pf.kakao.com/rocket-web/web/profiles/"+channel+"/posts",2000000);
   var posts=new JavaScriptSerializer().Deserialize<Posts>(Encoding.UTF8.GetString(raw));
   if(posts==null||posts.items==null)throw new InvalidDataException();
+  if(channel=="_aKxdLs")return YoonPosts(posts.items,today);
   DateTime latest=DateTime.MinValue;int tried=0;
   foreach(var p in posts.items.Where(p=>p.status=="published"&&!p.is_private&&!p.unlisted).OrderByDescending(p=>p.published_at)){
    var day=new DateTime(1970,1,1).AddMilliseconds(p.published_at).AddHours(9).Date;
@@ -232,10 +295,9 @@ internal static class Kakao {
    }
    if(!Regex.IsMatch(image.url??"",@"^https://[a-z0-9.-]+\.kakaocdn\.net/"))continue;
    tried++;
-   var photo=Photo(Get(image.url,8000000),today,channel=="_aKxdLs");
+   var photo=Photo(Get(image.url,8000000),today,false);
    if(photo!=null){
     var link="https://pf.kakao.com/"+channel+"/"+p.id;
-    if(channel=="_aKxdLs")return new Feed{date=today.ToString("yyyy-MM-dd"),menu=MenuText(photo)??"메뉴 인식 불가 · 게시물에서 확인",post=link};
     return new Feed{date=today.ToString("yyyy-MM-dd"),photo=photo,post=link};
    }
   }
