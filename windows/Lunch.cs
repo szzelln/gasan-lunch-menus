@@ -398,13 +398,18 @@ class Lunch:Window {
   try{shared=Current(await Task.Run(()=>PublicMenus()),start.Date);}catch{}
   ShowPublished(shared,stamp);
   var donto=shops.FirstOrDefault(Donto);
-  if(canReadSources&&donto!=null&&!(donto.manual&&donto.day==stamp)&&(shared==null||shared.date!=stamp||FindSource(donto,shared.list,stamp)==null)){
+  var nextStamp=start.Date.AddDays(1).ToString("yyyy-MM-dd");
+  bool needToday=donto!=null&&!(donto.manual&&donto.day==stamp)&&MissingDonto(FindSource(donto,shared==null?null:shared.list,stamp));
+  bool needTomorrow=donto!=null&&MissingDonto(FindSource(donto,shared==null?null:shared.tomorrow,nextStamp));
+  if(canReadSources&&(needToday||needTomorrow)){
    try{
     var meals=await Task.Run(()=>DontoMenu.Read(start.Date));
     if(meals.Any(m=>m!=null)){
      if(shared==null||shared.date!=stamp)shared=new DailyList{date=stamp};
-     if(meals[0]!=null)shared.list=MergeDonto(shared.list,meals[0]);
-     if(meals[1]!=null)shared.tomorrow=MergeDonto(shared.tomorrow,meals[1]);
+     if(needToday&&meals[0]!=null&&meals[0].date==stamp&&!(donto.manual&&donto.day==stamp))
+      shared.list=MergeDonto(donto,shared.list,meals[0]);
+     if(needTomorrow&&meals[1]!=null&&meals[1].date==nextStamp)
+      shared.tomorrow=MergeDonto(donto,shared.tomorrow,meals[1]);
     }
    }catch{}
   }
@@ -436,17 +441,21 @@ class Lunch:Window {
   foreach(var shop in shops.Where(x=>!Excluded(x)))ApplyDaily(shop,data,stamp);
   Draw();
  }
- static Feed[] MergeDonto(Feed[] meals,Feed found){
-  var same=(meals??new Feed[0]).FirstOrDefault(m=>m!=null&&m.post==found.post&&m.slide==found.slide);
-  if(same!=null){
-   if(same.closed!=null)return meals;
-   if(!HasMeal(same.dinner))same.dinner=found.dinner;
-   if(!HasMeal(same.menu))same.menu=found.menu;
-   return meals;
-  }
-  return (meals??new Feed[0]).Where(m=>m!=null&&
-   (!(m.post??"").StartsWith("https://www.instagram.com/donto_gasan/p/")||m.post==found.post&&m.slide==found.slide))
-   .Concat(new[]{found}).ToArray();
+ static bool MealClosed(Feed row,string meal){
+  return row.closed!=null&&row.closed.Contains(meal);
+ }
+ static bool MissingDonto(Feed row){
+  return row==null||(!MealClosed(row,"menu")&&!HasMeal(row.menu))||
+   (!MealClosed(row,"dinner")&&!HasMeal(row.dinner));
+ }
+ static Feed[] MergeDonto(Shop shop,Feed[] meals,Feed found){
+  var existing=FindSource(shop,meals,found.date);
+  if(existing==null)return (meals??new Feed[0]).Concat(new[]{found}).ToArray();
+  if(existing.post!=found.post||existing.slide!=found.slide||
+   (existing.column!=null&&existing.column!=found.column))return meals;
+  if(!MealClosed(existing,"menu")&&!HasMeal(existing.menu))existing.menu=found.menu;
+  if(!MealClosed(existing,"dinner")&&!HasMeal(existing.dinner))existing.dinner=found.dinner;
+  return meals;
  }
  static string localFile=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"donto.json");
  static bool Donto(Shop x){return x.url.TrimEnd('/')=="https://www.instagram.com/donto_gasan";}
@@ -600,6 +609,37 @@ class Lunch:Window {
     File.WriteAllText("work/publiccheck.txt",string.Join("\n",ui.shops.Select(x=>x.name+" "+x.post)));
     return 0;
    }catch(Exception e){File.WriteAllText("work/publiccheck.txt",e.Message);return 45;}
+  }
+  if(args.Length==3&&args[0]=="dontocheck"){
+   try{
+    var expected=json.Deserialize<Feed[]>(File.ReadAllText(args[2]));
+    var date=DateTime.ParseExact(expected[0].date,"yyyy-MM-dd",CultureInfo.InvariantCulture);
+    var bytes=File.ReadAllBytes(args[1]);
+    var code=expected[0].post.TrimEnd('/').Split('/').Last();
+    for(int offset=-1;offset<=2;offset++){
+     var actual=DontoMenu.FromPhoto(bytes,date.AddDays(offset),code,1);
+     for(int i=0;i<actual.Length;i++){
+      int index=offset+i;
+      if(index<0||index>=expected.Length){if(actual[i]!=null)return 85;continue;}
+      var row=expected[index];
+      if(actual[i]==null||actual[i].date!=row.date||actual[i].post!=row.post||actual[i].slide!=row.slide||
+       actual[i].column!=(index==0?"left":"right")||actual[i].menu!=row.menu||actual[i].dinner!=row.dinner)
+       return 86;
+     }
+    }
+    var manual=new Shop{url="https://www.instagram.com/donto_gasan/"};
+    var existing=new Feed{date=expected[0].date,post=expected[0].post,slide=1,menu="검수 식단"};
+    if(!MissingDonto(existing))return 87;
+    MergeDonto(manual,new[]{existing},expected[0]);
+    if(existing.menu!="검수 식단"||existing.dinner!=expected[0].dinner)return 88;
+    existing.dinner=null;existing.closed=new[]{"dinner"};
+    MergeDonto(manual,new[]{existing},expected[0]);
+    if(existing.dinner!=null||MissingDonto(existing))return 89;
+    existing.closed=null;existing.column="right";
+    expected[0].column="left";
+    MergeDonto(manual,new[]{existing},expected[0]);
+    return existing.dinner==null?0:89;
+   }catch(Exception e){File.WriteAllText("donto-check-error.txt",e.ToString());return 90;}
   }
   if(args.Length==1&&args[0]=="casacheck"){
    try{

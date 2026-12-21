@@ -64,7 +64,7 @@ internal static partial class Kakao {
    }
   }
  }
- static byte[] Encode(BitmapSource pic){
+ internal static byte[] Encode(BitmapSource pic){
   var enc=new JpegBitmapEncoder{QualityLevel=92};enc.Frames.Add(BitmapFrame.Create(pic));
   using(var m=new MemoryStream()){enc.Save(m);return m.ToArray();}
  }

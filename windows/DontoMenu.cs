@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.IO;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
@@ -58,6 +61,177 @@ internal static class DontoMenu {
   }
   return foods.Count>=(dinner?2:4)&&foods.Count<=20?string.Join(" · ",foods):null;
  }
+
+ static readonly Regex BoardDate = new Regex(
+  @"(?<!\d)(?:(?<year>\d{4})[.년])?(?<month>\d{1,2})[.월](?<day>\d{1,2})일?\((?<weekday>[일월화수목금토])(?:요일)?\)");
+
+ sealed class BoardImage {
+  readonly byte[] pixels;
+  readonly int width,height;
+
+  internal BoardImage(BitmapSource raw){
+   var image=new FormatConvertedBitmap(raw,PixelFormats.Bgr32,null,0);
+   width=image.PixelWidth;
+   height=image.PixelHeight;
+   pixels=new byte[width*height*4];
+   image.CopyPixels(pixels,width*4,0);
+  }
+
+  internal int Width {get{return width;}}
+  internal int Height {get{return height;}}
+
+  int Pixel(int x,int y){return (y*width+x)*4;}
+  bool Ink(int x,int y){
+   int i=Pixel(x,y);
+   return pixels[i]*11+pixels[i+1]*59+pixels[i+2]*30<14000;
+  }
+
+  // The colored label is a wide, solid band. Individual colored letters
+  // in the following menu rows cannot satisfy its width and height checks.
+  internal int LabelEnd(int center,bool dinner){
+   int left=center-(int)(width*.17),right=center+(int)(width*.04);
+   if(left<0||right>width)return -1;
+   int first=(int)(height*(dinner?.63:.19)),last=(int)(height*(dinner?.84:.37));
+   int run=0;
+   for(int y=first;y<last;y++){
+    int count=0;
+    for(int x=left;x<right;x++){
+     int i=Pixel(x,y),blue=pixels[i],green=pixels[i+1],red=pixels[i+2];
+     if(dinner?red>green+50&&red>blue+50:green>red+25&&green>blue+8)count++;
+    }
+    if(count>=width*.064){run++;continue;}
+    if(run>=height*.018)return y;
+    run=0;
+   }
+   return -1;
+  }
+
+  internal string[] Block(int left,int right,int top,int bottom){
+   var source=BitmapSource.Create(width,height,96,96,PixelFormats.Bgr32,null,pixels,width*4);
+   var crop=new CroppedBitmap(source,new System.Windows.Int32Rect(left,top,right-left,bottom-top));
+   var large=new TransformedBitmap(crop,new ScaleTransform(2,2));
+   return Kakao.Recognize(Kakao.Encode(large)).Lines.Select(line=>line.Text).ToArray();
+  }
+
+  internal string[] Rows(int left,int right,int top,int bottom){
+   var rows=new List<string>();
+   int start=-1,lastInk=-1;
+   for(int y=top;y<=bottom;y++){
+    int count=0;
+    if(y<bottom)for(int x=left;x<right;x++)if(Ink(x,y))count++;
+    if(count>=Math.Max(2,width/280)){
+     if(start<0)start=y;
+     lastInk=y;
+    }else if(start>=0&&(y==bottom||y-lastInk>Math.Max(2,height*.006))){
+     int stop=lastInk+1;
+     if(stop-start>=height*.013&&stop-start<=height*.065)
+      rows.Add(ReadRow(left,right,start,stop));
+     start=-1;
+    }
+   }
+   return rows.ToArray();
+  }
+
+  string ReadRow(int left,int right,int top,int bottom){
+   const int zoom=3,padding=24;
+   int wide=(right-left)*zoom+2*padding,high=(bottom-top)*zoom+2*padding;
+   var gray=Enumerable.Repeat((byte)255,wide*high).ToArray();
+   for(int y=padding;y<high-padding;y++){
+    for(int x=padding;x<wide-padding;x++){
+     int i=Pixel(left+(x-padding)/zoom,top+(y-padding)/zoom);
+     int shade=(pixels[i]*11+pixels[i+1]*59+pixels[i+2]*30)/100;
+     gray[y*wide+x]=(byte)Math.Max(0,Math.Min(255,(shade-50)*2));
+    }
+   }
+   var bitmap=BitmapSource.Create(wide,high,96,96,PixelFormats.Gray8,null,gray,wide);
+   string text=Kakao.Recognize(Kakao.Encode(bitmap)).Text.Trim();
+   if(text.Length!=0)return text;
+
+   // A lone glyph may be ignored by OCR. Repeat the same crop and
+   // accept a result only if both copies agree.
+   int min=right,max=left;
+   for(int y=top;y<bottom;y++)for(int x=left;x<right;x++)if(Ink(x,y)){min=Math.Min(min,x);max=Math.Max(max,x);}
+   if(max-min>=(bottom-top)*1.35)return text;
+   int span=(max-min+1)*zoom;
+   int repeatWidth=span*2+padding*3;
+   var repeated=Enumerable.Repeat((byte)255,repeatWidth*high).ToArray();
+   for(int row=0;row<high;row++){
+    int source=row*wide+padding+(min-left)*zoom;
+    Buffer.BlockCopy(gray,source,repeated,row*repeatWidth+padding,span);
+    Buffer.BlockCopy(gray,source,repeated,row*repeatWidth+2*padding+span,span);
+   }
+   var duplicate=BitmapSource.Create(repeatWidth,high,96,96,PixelFormats.Gray8,null,repeated,repeatWidth);
+   string pair=Regex.Replace(Kakao.Recognize(Kakao.Encode(duplicate)).Text,@"\s+","");
+   return pair.Length==2&&pair[0]==pair[1]?pair.Substring(0,1):text;
+  }
+ }
+
+ static string BoardMeal(BoardImage image,int left,int right,int start,int end,bool dinner){
+  if(start<0||end<=start)return null;
+  var rows=dinner?image.Rows(left,right,start,end):image.Block(left-(int)(image.Width*.03),right,start,end);
+  var foods=new List<string>();
+  foreach(string row in rows){
+   string food=Regex.Replace(row,@"\s+","");
+   food=Regex.Replace(food,@"^[^가-힣(0-9]+","")
+    .Replace("감자재볶음","감자채볶음").Replace("부대행우동볶음","부대햄우동볶음")
+    .Replace("그린셀러드","그린샐러드").Replace("매실자","매실차")
+    .Replace("계절반잔2종","계절반찬2종").Replace("계절반진卜2종","계절반찬2종");
+   food=Regex.Replace(food,@"(\d+)종$"," $1종").Replace("&"," & ");
+   if(food.StartsWith("김치/"))food=food.Replace("/"," · ");
+   if(!Regex.IsMatch(food,@"^(?:김|[가-힣]{2}[가-힣0-9 /&·(),+]{0,34})$"))return null;
+   foods.Add(food);
+  }
+  return foods.Count>=(dinner?2:4)&&foods.Count<=20?string.Join(" · ",foods):null;
+ }
+
+ internal static Feed[] FromPhoto(byte[] bytes,DateTime day,string code,int slide){
+  var ocr=Kakao.Recognize(bytes);
+  var result=new Feed[2];
+  using(var stream=new MemoryStream(bytes)){
+   var bitmap=BitmapFrame.Create(stream,BitmapCreateOptions.None,BitmapCacheOption.OnLoad);
+   var headers=ocr.Lines.Select(line=>new {
+    Date=BoardDate.Match(Regex.Replace(line.Text,@"\s+","")),
+    X=line.Words.Min(word=>word.BoundingRect.Left),
+    Right=line.Words.Max(word=>word.BoundingRect.Right),
+    Y=line.Words.Min(word=>word.BoundingRect.Top)
+   }).Where(line=>line.Date.Success&&line.Y<bitmap.PixelHeight*.20).OrderBy(line=>line.X).ToArray();
+   if(headers.Length==0){
+    var lines=ocr.Lines.Select(line=>line.Text).ToArray();
+    for(int i=0;i<result.Length;i++)result[i]=FromLines(lines,day.AddDays(i),code,slide);
+    return result;
+   }
+   if(headers.Length>2)return result;
+   if(headers.Length==2&&(Math.Abs(headers[0].Y-headers[1].Y)>bitmap.PixelHeight*.035||
+    headers[1].X-headers[0].X<bitmap.PixelWidth*.32||
+    (headers[0].Right+headers[0].X)>=bitmap.PixelWidth||
+    (headers[1].Right+headers[1].X)<bitmap.PixelWidth||
+    (headers[0].Date.Groups["month"].Value==headers[1].Date.Groups["month"].Value&&
+     headers[0].Date.Groups["day"].Value==headers[1].Date.Groups["day"].Value)))return result;
+
+   var image=new BoardImage(bitmap);
+   foreach(var header in headers){
+    int center=(int)((header.X+header.Right)/2);
+    bool leftColumn=center<image.Width*.5;
+    int left=(int)(image.Width*(leftColumn?.120:.565)),right=(int)(image.Width*(leftColumn?.475:.920));
+    if(header.X<left-image.Width*.04||header.Right>right)return new Feed[2];
+    var match=header.Date;
+    int lunch=image.LabelEnd(center,false),dinner=image.LabelEnd(center,true);
+    for(int i=0;i<result.Length;i++){
+     var date=day.AddDays(i);
+     if(int.Parse(match.Groups["day"].Value)!=date.Day||int.Parse(match.Groups["month"].Value)!=date.Month||
+      (match.Groups["year"].Success&&int.Parse(match.Groups["year"].Value)!=date.Year)||
+      match.Groups["weekday"].Value!="일월화수목금토"[(int)date.DayOfWeek].ToString())continue;
+     string menu=BoardMeal(image,left,right,lunch<0?-1:Math.Max(lunch,(int)(image.Height*.317)),(int)(image.Height*.70),false);
+     string evening=BoardMeal(image,left,right,dinner<0?-1:Math.Max(dinner,(int)(image.Height*.795)),image.Height,true);
+     if(menu!=null||evening!=null)result[i]=new Feed {
+      date=date.ToString("yyyy-MM-dd"),menu=menu,dinner=evening,post=Profile+"p/"+code+"/",
+      slide=slide,column=leftColumn?"left":"right"
+     };
+    }
+   }
+  }
+  return result;
+ }
  internal static Feed[] Read(DateTime day){
   var post=Latest(Encoding.UTF8.GetString(Kakao.Get(Profile+"embed/?_="+DateTime.UtcNow.Ticks,2000000,true)));
   var meals=new Feed[2];
@@ -69,9 +243,15 @@ internal static class DontoMenu {
    if(photo==null||photo.is_video||!Regex.IsMatch(photo.display_url??"", @"\Ahttps://[\w.-]+\.(cdninstagram\.com|fbcdn\.net)/"))continue;
    byte[] bytes;
    try{bytes=Kakao.Get(photo.display_url,8000000,true);}catch(System.IO.IOException){continue;}catch(System.Net.WebException){continue;}
-   var lines=Kakao.Recognize(bytes).Lines.Select(l=>l.Text).ToArray();
-   for(int j=0;j<meals.Length;j++)if(meals[j]==null)meals[j]=FromLines(lines,day.AddDays(j),post.shortcode,i+1);
-   if(meals.All(m=>m!=null))break;
+   Feed[] found;
+   try{found=FromPhoto(bytes,day,post.shortcode,i+1);}
+   catch(IOException){continue;}catch(FormatException){continue;}
+   for(int j=0;j<meals.Length;j++){
+    if(meals[j]==null)meals[j]=found[j];
+    else if(found[j]!=null&&!string.IsNullOrEmpty(found[j].menu)&&!string.IsNullOrEmpty(found[j].dinner)&&
+      (string.IsNullOrEmpty(meals[j].menu)||string.IsNullOrEmpty(meals[j].dinner)))meals[j]=found[j];
+   }
+   if(meals.All(m=>m!=null&&!string.IsNullOrEmpty(m.menu)&&!string.IsNullOrEmpty(m.dinner)))break;
   }
   return meals;
  }
