@@ -3,6 +3,7 @@ import datetime as dt
 import io, re, subprocess, concurrent.futures, requests, json, time
 from pathlib import Path
 from functools import lru_cache
+from contextvars import ContextVar
 from PIL import Image,ImageOps
 from zoneinfo import ZoneInfo
 KST=ZoneInfo('Asia/Seoul')
@@ -22,6 +23,24 @@ def get(url):
             if attempt: raise
             time.sleep(2)
 
+# One diagnostic record per restaurant and target day, kept out of Hosting.
+_report = ContextVar('report', default=None)
+
+def issue(reason, meal='both', slide=None):
+    record = _report.get()
+    if record is not None:
+        record['errors'].append(dict(reason=reason, meal=meal, slide=slide))
+
+def closures(text):
+    result = set()
+    for line in text.splitlines():
+        m = re.fullmatch(r'(점심|중식|저녁|석식)?(?:은|는)?[:：]?(휴무|미운영|없음|미제공|취소|운영하지않습니다)[.!]?', re.sub(r'\s+', '', line))
+        if m and m[1]:
+            result.add('menu' if m[1] in ('점심','중식') else 'dinner')
+        elif m and m[2] == '휴무':
+            result.update(('menu','dinner'))
+    return sorted(result)
+
 def dated(s,day=None):
     day=day or TODAY
     s=re.sub(r'\s+','',s)
@@ -38,7 +57,7 @@ def instagram_posts():
     raw=re.search(r'"contextJSON"\s*:\s*',html)
     if not raw:raise ValueError('missing public profile')
     profile=json.loads(json.JSONDecoder().raw_decode(html,raw.end())[0])['context']
-    if profile.get('username')!='donto_gasan':return
+    if profile.get('username')!='donto_gasan':raise ValueError('unexpected profile')
     for entry in profile['graphql_media']:
         post=entry['shortcode_media']
         if post.get('owner',{}).get('username')!='donto_gasan':continue
@@ -64,9 +83,11 @@ def carousel(posts,day=None):
     day=day or TODAY
     # Pinned posts may precede the newest post. Choose before checking any photos.
     post=max(posts,key=lambda p:int(p['taken_at_timestamp']),default=None)
-    if not post or not re.fullmatch(r'[A-Za-z0-9_-]+',post['shortcode']):return None
+    if not post:return None
+    if not re.fullmatch(r'[A-Za-z0-9_-]+',post['shortcode']):raise ValueError('invalid shortcode')
     print('Donto latest',post['shortcode'])
     edges=post.get('edge_sidecar_to_children',{}).get('edges') or [{'node':post}]
+    titles=[]
     for slide,edge in enumerate(edges[:20],1):
         node=edge['node']
         url=node.get('display_url','')
@@ -74,18 +95,31 @@ def carousel(posts,day=None):
         try:
             im=Image.open(io.BytesIO(get(url).content)).convert('RGB')
             title=ocr(im,(0,.03,1,.097),1,7)
+            titles.append(title)
             print('Donto title',post['shortcode'],slide,repr(title[:60]))
             if not dated(title,day) or not re.search(r'월\s*\d{1,2}\s*일',title):continue
-            menu=meal_lines(ocr(im,(0,0,1,.69)))
-            if menu:
-                row=item(menu,'https://www.instagram.com/donto_gasan/p/'+post['shortcode']+'/',day)
-                row['slide']=slide
+            row=item('', 'https://www.instagram.com/donto_gasan/p/'+post['shortcode']+'/',day)
+            row['slide']=slide
+            for field, rect in [('menu',(0,0,1,.69)), ('dinner',(0,.56,1,1))]:
                 try:
-                    dinner=meal_lines(ocr(im,(0,.56,1,1)),True)
-                    if dinner:row['dinner']=dinner
-                except (subprocess.SubprocessError,OSError):pass
+                    text=ocr(im,rect)
+                    closed=closures(text)
+                    if field in closed:
+                        row.setdefault('closed',[]).append(field)
+                    value=meal_lines(text,field=='dinner')
+                    if value:
+                        row[field]=value
+                    elif field not in closed and re.search('석식|DINNER' if field=='dinner' else '중식|LUNCH', text,re.I):
+                        issue('unreadable',field,slide)
+                except (subprocess.SubprocessError,OSError) as exc:
+                    issue(type(exc).__name__,field,slide)
+            if row['menu'] or row.get('dinner') or row.get('closed'):
                 return row
-        except Exception as exc:print('Donto image',slide,type(exc).__name__)
+            issue('unreadable',slide=slide)
+        except (OSError,ValueError,requests.RequestException,subprocess.SubprocessError) as exc:
+            issue(type(exc).__name__,slide=slide)
+    if titles and not any(titles):issue('empty OCR')
+
 def donto(day):
     return carousel(instagram_posts(),day)
 
@@ -126,6 +160,8 @@ def casa_menu(media, post, day, caption=''):
     # Look at all photos, prioritizing the end of the album.
     selected = None
     dinner = None
+    closed = set()
+    labels = []
     for slide, photo in reversed(list(enumerate(media, 1))):
         url = photo.get('url', '')
         if photo.get('type') != 'image' or not re.fullmatch(r'https://[\w.-]+\.kakaocdn\.net/.+', url):
@@ -133,11 +169,13 @@ def casa_menu(media, post, day, caption=''):
         try:
             im = Image.open(io.BytesIO(get(url).content)).convert('RGB')
             for meal, left, right in [('석식', .395, .562), ('중식', .143, .313)]:
-                if (meal == '중식' and selected) or (meal == '석식' and dinner):
+                field = 'menu' if meal == '중식' else 'dinner'
+                if field in closed or (meal == '중식' and selected) or (meal == '석식' and dinner):
                     continue
                 label = ocr(im, (left+.025, .396, right-.022, .458), 3, 7)
                 header = ocr(im, (left+.022, .503, right-.025, .534), 5, 7)
                 label = re.sub(r'\s+', '', label + header)
+                labels.append(label)
                 header = re.sub(r'(월\s*\d{1,2})2(?=\s*[월화수목금토일])', r'\1일', header)
                 has_date = re.search(r'\d{1,2}\s*[월/.]\s*\d{1,2}', header)
                 paired = meal == '중식' and dinner is not None and dinner[1] == slide
@@ -153,6 +191,9 @@ def casa_menu(media, post, day, caption=''):
                 for scale, mode in [(4, 6), (3, 11)]:
                     text = ocr(im, (left, .533, right, .798), scale, mode)
                     foods = []
+                    if field in closures(text) or re.fullmatch(r'휴무|미제공|미운영', text.strip()):
+                        closed.add(field)
+                        break
                     for raw in text.splitlines():
                         food = re.sub(r'\s+', '', raw).strip('.,:;|ㅣ')
                         if re.search('라면|아이스크림|원두|탄산|원산지|변경', food):
@@ -163,7 +204,9 @@ def casa_menu(media, post, day, caption=''):
                     if len(foods) >= 4:
                         break
                 print('Casa candidate', slide, meal, 'date', bool(has_date), 'menu lines', len(foods))
+                if field in closed:continue
                 if len(foods) < 4:
+                    if meal in label and (foods or text.strip()):issue('unreadable',field,slide)
                     continue
                 print('Casa menu', post, slide, '/', len(media), meal)
                 if meal == '중식':
@@ -171,10 +214,15 @@ def casa_menu(media, post, day, caption=''):
                 else:
                     dinner = (' · '.join(foods), slide)
         except (OSError, ValueError, requests.RequestException, subprocess.SubprocessError) as error:
-            print('Casa photo', slide, type(error).__name__)
+            issue(type(error).__name__,slide=slide)
         if selected and dinner:
             break
-    if selected and dinner:
+    if labels and not any(labels):issue('empty OCR')
+    if closed:
+        if not selected:selected=item('',post,day)
+        selected['closed']=sorted(closed)
+    if dinner:
+        if not selected:selected=item('',post,day)
         selected['dinner'], selected['dinner_slide'] = dinner
     return selected
 
@@ -184,17 +232,27 @@ def kakao(i,day):
         if p.get('status')!='published' or p.get('is_private') or p.get('unlisted'):continue
         age=(TODAY-dt.datetime.fromtimestamp(p['published_at']/1000,KST).date()).days
         media=p.get('media',[])
-        if age not in (0,1) or not media:continue
+        if age not in (0,1):continue
         caption=' '.join(str(c.get('v','')) for c in p.get('contents',[]) if c.get('t')=='text')
         post='https://pf.kakao.com/'+k+'/'+str(int(p['id']))
+        # Only accept an unambiguous single-day notice from this channel.
+        dates=re.findall(r'\d{1,2}\s*[월/.]\s*\d{1,2}',caption)
+        notice=re.sub(r'(?:\d{4}년\s*)?\d{1,2}\s*[월/.]\s*\d{1,2}일?', '', caption)
+        closed=closures(notice) if len(dates)==1 and dated(caption,day) else []
+        if closed and (not media or len(closed)==2):
+            return dict(item('',post,day),closed=closed)
+        if not media:continue
         if i == 3:
             if re.search(r'\d{1,2}\s*월\s*\d{1,2}\s*일', caption) and not dated(caption, day):
                 continue
             row = casa_menu(media, post, day, caption)
-            if row:
+            if row or closed:
+                row=row or item("",post,day)
+                if closed:row['closed']=sorted(set(row.get('closed',[])).union(closed))
                 return row
             continue
         if i==2:
+            readable=False
             for photo in media:
                 url=photo.get('url','')
                 if not re.match(r'^https://[\w.-]+\.kakaocdn\.net/',url):continue
@@ -202,27 +260,37 @@ def kakao(i,day):
                     im=Image.open(io.BytesIO(get(url).content)).convert('RGB')
                     block=ocr(im,(0,0,1,1)).splitlines()
                 except Exception as exc:
-                    print('Kakao photo',type(exc).__name__)
+                    issue(type(exc).__name__)
                     continue
+                readable=readable or bool(block)
                 header=next((n for n,line in enumerate(block[:4]) if dated(line,day)),None)
                 if header is None:continue
                 print('Kakao date',block[header])
                 text='\n'.join(block[header+1:])
                 text=re.split(r'재료\s*공급|바뀔\s*수|변경될\s*수',text)[0]
                 break
-            else:continue
+            else:
+                if not readable:issue('empty OCR')
+                continue
         else:
             url=media[0]['url']
             if not re.match(r'^https://[\w.-]+\.kakaocdn\.net/',url):continue
             im=Image.open(io.BytesIO(get(url).content)).convert('RGB')
         if i==1:
             x=None
+            titles=[]
             for pos in [0,.5]:
                 title=ocr(im,(pos+.01,.123,pos+.49,.208),1,7)
+                titles.append(title)
                 print('Kakao',i,repr(title))
                 if dated(title,day) and '점심' in title.replace(' ',''):x=pos;break
-            if x is None:continue
+            if x is None:
+                if not any(titles):issue("empty OCR","menu")
+                continue
             text=ocr(im,(x+.004,.225,x+.496,.79))
+        if re.search(r'석식|저녁|DINNER',text,re.I) or (i==2 and re.search('석식|저녁',block[header])):
+            issue('unverified meal layout')
+            continue
         print('Kakao meal',i,post)
         lines=[re.sub(r'\s','',line) for line in text.splitlines()]
         lines=[x.replace("배주김지","배추김치").replace("샐러드,과일음료","샐러드,과일,음료") for x in lines]
@@ -244,17 +312,31 @@ def kakao(i,day):
             menu = ' · '.join(foods)
             if i == 1:
                 menu = menu.replace('&',' & ').replace(',', ' · ')
-            return item(menu, post, day)
+            row=item(menu,post,day)
+            if closed:row['closed']=closed
+            return row
+        issue('unreadable','menu')
 
 def collect(i,day):
-    try:return kakao(i,day) if i else donto(day)
-    except Exception as e:print('ERROR',i,type(e).__name__)
+    report=dict(key=KEYS[i],date=day.isoformat(),errors=[])
+    token=_report.set(report)
+    try:
+        row=kakao(i,day) if i else donto(day)
+    except Exception as exc:
+        issue(type(exc).__name__)
+        row=None
+    finally:
+        _report.reset(token)
+    report['meals']=[field for field in ('menu','dinner') if row and row.get(field)]
+    report['state']='found' if row else 'error' if report['errors'] else 'missing'
+    print('Collection',report)
+    return row,report
+
 if __name__=='__main__':
-    with concurrent.futures.ThreadPoolExecutor(4) as pool:
-        rows=list(pool.map(collect,range(4),[TODAY]*4))
-        tomorrow=TODAY+dt.timedelta(days=1)
-        ahead=list(pool.map(collect,range(4),[tomorrow]*4))
-    Path('tomorrow.json').write_text(json.dumps(ahead,ensure_ascii=False),encoding='utf8')
-    print('Tomorrow',tomorrow,[bool(x) for x in ahead])
-    print('RESULT',[bool(x) for x in rows])
-    with open('menus.json','w') as file:json.dump(rows,file,ensure_ascii=False)
+    reports=[]
+    with concurrent.futures.ThreadPoolExecutor(len(KEYS)) as pool:
+        for filename,day in [('menus',TODAY),('tomorrow',TODAY+dt.timedelta(days=1))]:
+            rows,details=zip(*pool.map(collect,range(len(KEYS)),[day]*len(KEYS)))
+            reports.extend(details)
+            Path(filename+'.json').write_text(json.dumps(rows,ensure_ascii=False),encoding='utf8')
+    Path('collection.json').write_text(json.dumps(reports),encoding='utf8')

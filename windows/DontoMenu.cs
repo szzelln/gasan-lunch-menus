@@ -35,8 +35,9 @@ internal static class DontoMenu {
   if(header==null||int.Parse(header.Groups["month"].Value)!=day.Month||int.Parse(header.Groups["day"].Value)!=day.Day||
    (header.Groups["year"].Success&&int.Parse(header.Groups["year"].Value)!=day.Year))return null;
   string menu=MealLines(lines,false);
-  if(string.IsNullOrEmpty(menu))return null;
-  return new Feed{date=day.ToString("yyyy-MM-dd"),menu=menu,dinner=MealLines(lines,true),post=Profile+"p/"+code+"/",slide=slide};
+  string dinner=MealLines(lines,true);
+  if(string.IsNullOrEmpty(menu)&&string.IsNullOrEmpty(dinner))return null;
+  return new Feed{date=day.ToString("yyyy-MM-dd"),menu=menu,dinner=dinner,post=Profile+"p/"+code+"/",slide=slide};
  }
  static string MealLines(string[] lines,bool dinner){
   var foods=new List<string>();

@@ -21,6 +21,7 @@ public class Shop {
 }
 public class Feed {
  public string dinner;
+ public string[] closed;
  public int slide;
  public string date,menu,name,post,photo,reason;
  public static string Guro(string n){return "https://xn--2e0bl1s.kr/cafeteria/"+Uri.EscapeDataString(n);}
@@ -152,13 +153,14 @@ class Lunch:Window {
   b.ToolTip=link.EndsWith("/-/-/walk")?"회사 출발 · 네이버 지도에서 목적지 입력":"네이버 지도 도보 길찾기\n에이스하이엔드타워3차 → "+Uri.UnescapeDataString(link.Split('/')[6].Split(',')[2]);
   System.Windows.Automation.AutomationProperties.SetName(b,shop.name+" 네이버 지도 길찾기");return b;
  }
- const string schedule="자동 조회   09:00 – 13:00   ·   30분 간격";
+ const string schedule="09:00–13:00 (30분) · 16:30 · 17:30";
  Button dinnerTab;
  TextBlock mealHeading;
  bool evening;
  static bool Excluded(Shop x){return x.name=="더소울푸드"||Kakao.Channel(x.url)=="_NHxgEn"||Kakao.Channel(x.feed)=="_NHxgEn"||x.url==Feed.Guro("더소울푸드");}
  static int Slot(DateTime now){
   int m=now.Hour*60+now.Minute;
+  if(m>=990&&m<1141)return m<1050?9:10;
   return m<540||m>780?-1:(m-540)/30;
  }
  DateTime lastCheck=DateTime.MinValue;
@@ -168,7 +170,7 @@ class Lunch:Window {
  }
  void Tick(){
   var now=Now;
-  if(day!=Day){day=Day;foreach(var x in shops)x.status=null;time.Text=schedule;Draw();}
+  if(day!=Day){day=Day;flipped.Clear();foreach(var x in shops)x.status=null;ShowPublished(Current(published,now.Date),Day);time.Text=schedule;Draw();}
   if(!busy&&ShouldRefresh(now,lastCheck))Refresh();
  }
 
@@ -311,18 +313,32 @@ class Lunch:Window {
  }
  DailyList published;
  readonly HashSet<Shop> flipped=new HashSet<Shop>();
- static Feed FindMenu(Shop x,Feed[] feeds,string stamp){
+ static DailyList Current(DailyList data,DateTime date){
+  if(data==null||data.date==date.ToString("yyyy-MM-dd"))return data;
+  if(data.date!=date.AddDays(-1).ToString("yyyy-MM-dd"))return null;
+  return new DailyList{date=date.ToString("yyyy-MM-dd"),list=data.tomorrow};
+ }
+ static bool HasMeal(string value){return !string.IsNullOrWhiteSpace(value)&&value.Length<900;}
+ static Feed FindSource(Shop x,Feed[] feeds,string stamp){
   if(feeds==null)return null;
   var id=Kakao.Channel(x.feed);
   var regex=Donto(x)?@"\Ahttps://www\.instagram\.com/donto_gasan/p/[a-zA-Z0-9_-]+/\z":
    (id=="_aKxdLs"||Kakao.Nearby(id))?@"\Ahttps://pf\.kakao\.com/"+id+@"/\d+\z":null;
   if(regex==null)return null;
-  var found=feeds.FirstOrDefault(v=>v!=null&&v.date==stamp&&!string.IsNullOrWhiteSpace(v.menu)&&v.menu.Length<1000&&Regex.IsMatch(v.post??"",regex));
-  if(found!=null&&id=="_aKxdLs")found.menu=Kakao.CorrectYoon(found.menu);
+  return feeds.FirstOrDefault(v=>v!=null&&v.date==stamp&&Regex.IsMatch(v.post??"",regex));
+ }
+ static Feed FindMenu(Shop x,Feed[] feeds,string stamp,bool eveningMeal=false){
+  var found=FindSource(x,feeds,stamp);
+  if(found==null||!HasMeal(eveningMeal?found.dinner:found.menu))return null;
+  if(!eveningMeal&&Kakao.Channel(x.feed)=="_aKxdLs")found.menu=Kakao.CorrectYoon(found.menu);
   return found;
  }
  static bool ApplyDaily(Shop x,DailyList data,string stamp){
   if(data==null||data.list==null||data.date!=stamp||stamp!=Day||(x.manual&&x.day==stamp))return false;
+  var source=FindSource(x,data.list,stamp);
+  if(source!=null&&source.closed!=null&&source.closed.Contains("menu")){
+   x.day=stamp;x.menu=x.photo=x.post=null;x.status="점심 미제공";return true;
+  }
   var f=FindMenu(x,data.list,stamp);
   if(f==null){
    if(Donto(x)&&x.day==stamp&&!string.IsNullOrWhiteSpace(x.menu))return true;
@@ -350,10 +366,10 @@ class Lunch:Window {
   if(busy)return;busy=true;var start=Now;lastCheck=start;time.Text="오늘 메뉴 확인 중…";
   var stamp=Day;var now=start;bool canReadSources=Slot(start)>=0;
   DailyList shared=null;
-  try{shared=await Task.Run(()=>PublicMenus());}catch{}
+  try{shared=Current(await Task.Run(()=>PublicMenus()),start.Date);}catch{}
   ShowPublished(shared,stamp);
   var donto=shops.FirstOrDefault(Donto);
-  if(canReadSources&&donto!=null&&!(donto.manual&&donto.day==stamp)&&(shared==null||shared.date!=stamp||FindMenu(donto,shared.list,stamp)==null)){
+  if(canReadSources&&donto!=null&&!(donto.manual&&donto.day==stamp)&&(shared==null||shared.date!=stamp||FindSource(donto,shared.list,stamp)==null)){
    try{
     var meals=await Task.Run(()=>DontoMenu.Read(start.Date));
     if(meals.Any(m=>m!=null)){
@@ -364,11 +380,12 @@ class Lunch:Window {
    }catch{}
   }
   ShowPublished(shared,stamp);
-  if(Day==stamp&&donto!=null&&!donto.manual&&string.IsNullOrWhiteSpace(donto.menu))
+  if(Day==stamp&&donto!=null&&!donto.manual&&string.IsNullOrWhiteSpace(donto.menu)&&donto.status==null)
    donto.status="오늘 메뉴 미확인";
   await Task.WhenAll(shops.Where(a=>!Excluded(a)).ToArray().Select(async x=>{
    if(ApplyDaily(x,shared,stamp))return;
    if(!canReadSources||Donto(x))return;
+   if(x.day==stamp&&HasMeal(x.menu)&&shared!=null&&FindMenu(x,shared.list,stamp,true)!=null)return;
    if(x.feed==null || (x.day==stamp && x.manual))return;
    try{
     var link=x.feed;var channel=Kakao.Channel(link);
@@ -391,7 +408,12 @@ class Lunch:Window {
  }
  static Feed[] MergeDonto(Feed[] meals,Feed found){
   var same=(meals??new Feed[0]).FirstOrDefault(m=>m!=null&&m.post==found.post&&m.slide==found.slide);
-  if(same!=null&&string.IsNullOrWhiteSpace(same.dinner))same.dinner=found.dinner;
+  if(same!=null){
+   if(same.closed!=null)return meals;
+   if(!HasMeal(same.dinner))same.dinner=found.dinner;
+   if(!HasMeal(same.menu))same.menu=found.menu;
+   return meals;
+  }
   return (meals??new Feed[0]).Where(m=>m!=null&&
    (!(m.post??"").StartsWith("https://www.instagram.com/donto_gasan/p/")||m.post==found.post&&m.slide==found.slide))
    .Concat(new[]{found}).ToArray();
@@ -408,8 +430,8 @@ class Lunch:Window {
   foreach(var x in shops.Where(a=>!Excluded(a)).OrderByDescending(a=>a.star).Where(a=>!stars||a.star)){
    if(x.day!=Day){x.menu=x.photo=x.post=null;x.manual=false;}
    var nextDay=Now.Date.AddDays(1);
-   var next=published!=null&&published.date==Day?FindMenu(x,published.tomorrow,nextDay.ToString("yyyy-MM-dd")):null;
-   var dinner=evening&&published!=null&&published.date==Day?FindMenu(x,published.list,Day):null;
+   var next=published!=null&&published.date==Day?FindMenu(x,published.tomorrow,nextDay.ToString("yyyy-MM-dd"),evening):null;
+   var dinner=evening&&published!=null&&published.date==Day?FindMenu(x,published.list,Day,true):null;
    if(evening){
     if(next!=null&&string.IsNullOrWhiteSpace(next.dinner))next=null;
     if((dinner==null||string.IsNullOrWhiteSpace(dinner.dinner))&&next==null)continue;
@@ -536,7 +558,12 @@ class Lunch:Window {
    try{
     folder=Path.GetFullPath("work/test");file=Path.Combine(folder,Guid.NewGuid()+".json");
     localFile=Path.Combine(folder,"no-file.json");var data=PublicMenus();var ui=new Lunch();
-    if(!ui.shops.All(x=>ApplyDaily(x,data,Day)))return 41;
+    data=Current(data,Now.Date);
+    if(data==null)return 41;
+    ui.ShowPublished(data,Day);
+    var next=Now.Date.AddDays(1).ToString("yyyy-MM-dd");
+    if(!ui.shops.Any(x=>FindMenu(x,data.list,Day)!=null||FindMenu(x,data.list,Day,true)!=null||
+       FindMenu(x,data.tomorrow,next)!=null||FindMenu(x,data.tomorrow,next,true)!=null))return 41;
     var first=ui.shops[0];first.manual=true;if(ApplyDaily(first,data,Day))return 42;first.manual=false;
     if(ApplyDaily(first,data,"2000-01-01"))return 43;
     ui.Save();ui.Draw();if(ui.cards.Children.Count!=4)return 44;
@@ -575,10 +602,20 @@ class Lunch:Window {
   }
   if(args.Length>0 && args[0]=="test"){
    if(Kakao.CorrectYoon("중화미빔밥 · 계란후락의 · 짜샤이무짐/김지 · 탕수육/소스")!="중화비빔밥 · 계란후라이 · 짜샤이무침 · 김치 · 탕수육/소스")return 28;
-   var d=new DateTime(2026,12,15);if(Slot(d.AddMinutes(479))!=-1||Slot(d.AddHours(8))!=0||Slot(d.AddHours(13))!=10||Slot(d.AddMinutes(781))!=-1)return 21;string s="수집일시 : 12월15일(화) 10:37 <img alt='메뉴 사진'>국/밥 8,000 원";
+   var d=new DateTime(2026,12,15);if(Slot(d.AddMinutes(479))!=-1||Slot(d.AddHours(8))!=-1||Slot(d.AddHours(9))!=0||Slot(d.AddHours(13))!=8||Slot(d.AddMinutes(990))!=9||Slot(d.AddMinutes(1050))!=10||Slot(d.AddMinutes(1141))!=-1||Slot(d.AddMinutes(781))!=-1)return 21;string s="수집일시 : 12월15일(화) 10:37 <img alt='메뉴 사진'>국/밥 8,000 원";
    if(Feed.Parse(s,d)==null||Feed.Parse(s,d.AddDays(1))!=null||Feed.Parse(s+"샘플",d)!=null||Valid("file:///C:/x"))return 2;
    folder=Path.GetFullPath("work/test");file=Path.Combine(folder,Guid.NewGuid()+".json");
    localFile=Path.GetFullPath("outputs/donto.json");var ui=new Lunch();ui.shops.Add(New("더소울푸드","기존 항목",Kakao.S));ui.Draw();if(ui.cards.Children.Count!=4)return 22;
+   var meal=DontoMenu.FromLines(new[]{"12월15일","석식","굴국밥","석박지"},d,"latest",2);
+   if(meal==null||meal.dinner!="굴국밥 · 석박지"||HasMeal(meal.menu))return 31;
+   var shop=ui.shops.First(Donto);meal.date=Day;
+   var onlyDinner=Current(new DailyList{date=Now.Date.AddDays(-1).ToString("yyyy-MM-dd"),tomorrow=new[]{meal}},Now.Date);
+   if(FindMenu(shop,onlyDinner.list,Day)!=null||FindMenu(shop,onlyDinner.list,Day,true)!=meal)return 32;
+   shop.day=Day;shop.menu="직접 조회";ApplyDaily(shop,onlyDinner,Day);
+   if(shop.menu!="직접 조회")return 33;
+   ui.evening=true;ui.ShowPublished(onlyDinner,Day);
+   if(ui.cards.Children.Count!=1)return 34;
+   ui.evening=false;ui.published=null;ui.Draw();
    if(ui.shops.Take(4).Select(Walking).Distinct().Count()!=4||ui.shops.Take(4).Any(x=>!Walking(x).EndsWith(",,SIMPLE_POI/-/walk")||!Valid(Walking(x))))return 26;
    if(Walking(new Shop{route=Walking(ui.shops[2])})!=Walking(ui.shops[2]))return 27;ui.shops[0].day="2000-01-01";ui.shops[0].menu="old";ui.Draw();if(ui.shops[0].menu!=null)return 5;ui.shops[0].star=true;ui.Save();ui.stars=true;ui.Draw();ui.Measure(new Size(430,1100));ui.Arrange(new Rect(0,0,430,1100));
       var restored=new Lunch();

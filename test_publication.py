@@ -1,0 +1,145 @@
+import datetime as dt
+import io
+import json
+import unittest
+from unittest.mock import patch
+
+import collect
+import prepare
+from collect import KEYS
+
+
+class Publication(unittest.TestCase):
+    def setUp(self):
+        self.day = '2026-12-20'
+        self.next = '2026-12-21'
+        self.meal = dict(date=self.day, post='https://www.instagram.com/donto_gasan/p/sample/',
+                         slide=2, menu='', dinner='굴국밥 · 석박지')
+        self.empty = [None]*len(KEYS)
+
+    def build(self, current=None, ahead=None, cached=None, errors=(), reason='Timeout'):
+        rows = [current]+self.empty[1:]
+        tomorrow = [ahead]+self.empty[1:]
+        reports = []
+        for date, items in [(self.day,rows),(self.next,tomorrow)]:
+            for key, row in zip(KEYS,items):
+                issues = [dict(reason=reason)] if key in errors else []
+                reports.append(dict(key=key,date=date,errors=issues,
+                                    state='found' if row else 'error' if issues else 'missing'))
+        return prepare.build(self.day,rows,tomorrow,{},cached or dict(date=self.day),reports)
+
+    def test_saturday_and_holiday(self):
+        for day in ('2026-12-19','2026-12-25'):
+            self.day = day
+            self.next = (dt.date.fromisoformat(day)+dt.timedelta(days=1)).isoformat()
+            self.assertEqual(self.build(),(None,'empty'))
+
+    def test_sunday_tomorrow_only_then_rollover(self):
+        monday = dict(self.meal,date=self.next)
+        doc, why = self.build(ahead=monday)
+        self.assertEqual(why,'updated')
+        self.assertEqual(doc['list'],self.empty)
+        self.assertEqual(doc['tomorrow'][0],monday)
+        self.day,self.next = self.next,'2026-12-22'
+        self.assertEqual(self.build(cached=doc)[0]['list'][0],monday)
+
+    def test_partial_failure_and_repeat(self):
+        doc,_ = self.build(self.meal,errors=KEYS[1:])
+        self.assertEqual(doc['list'][0],self.meal)
+        self.assertEqual(self.build(self.meal,cached=dict(doc,checked='10:00')),(None,'unchanged'))
+        self.assertEqual(self.build(errors=KEYS[1:2]),(None,'empty'))
+
+    def test_total_failure_even_with_cache(self):
+        doc,_ = self.build(self.meal)
+        with self.assertRaises(ValueError):
+            self.build(cached=doc,errors=KEYS)
+        with self.assertRaises(ValueError):
+            self.build(errors=KEYS[:1],reason='unreadable')
+
+    def test_lunch_then_dinner_and_cancellation(self):
+        lunch = dict(self.meal,menu='갈비탕')
+        del lunch['dinner']
+        doc,_ = self.build(lunch)
+        both,_ = self.build(self.meal,cached=doc)
+        self.assertEqual(both['list'][0],dict(self.meal,menu='갈비탕'))
+        self.assertEqual(self.build(lunch,cached=both),(None,'unchanged'))
+        updated,_ = self.build(dict(lunch,closed=['dinner']),cached=both)
+        self.assertEqual(updated['list'][0],dict(lunch,closed=['dinner']))
+        notice = dict(self.meal,post='https://www.instagram.com/donto_gasan/p/new/',closed=['dinner'],dinner='')
+        self.assertEqual(self.build(notice,cached=both)[0],updated)
+        dinner,_ = self.build(self.meal)
+        removed,_ = self.build(notice,cached=dinner)
+        self.assertNotIn('dinner',removed['list'][0])
+        self.assertEqual(self.build(cached=removed),(None,'unchanged'))
+        self.assertEqual(collect.closures('석식 없음'),['dinner'])
+
+    def test_dinner_photo_identity(self):
+        key = '_Bxebxon'
+        old = dict(self.meal,post='https://pf.kakao.com/_Bxebxon/7',dinner_slide=3,menu='밥')
+        new = dict(old,dinner_slide=4,dinner='수제비')
+        self.assertEqual(prepare.merge(key,self.day,new,old,old),new)
+        self.assertIsNone(prepare.merge(key,self.day,dict(new,menu=' ',dinner='x'*900),None,{}))
+
+    def test_same_album_partial_refresh(self):
+        key = '_Bxebxon'
+        old = dict(self.meal,post='https://pf.kakao.com/_Bxebxon/7',dinner_slide=2,menu='밥')
+        lunch = {k:v for k,v in old.items() if not k.startswith('dinner')}
+        self.assertEqual(prepare.merge(key,self.day,lunch,old,{}),old)
+        replaced = dict(lunch,slide=4)
+        self.assertEqual(prepare.merge(key,self.day,replaced,old,{}),replaced)
+
+    def test_no_stale_report_or_bad_review(self):
+        with self.assertRaises(ValueError):
+            prepare.build(self.day,self.empty,self.empty,{},{},[])
+        with self.assertRaises(ValueError):
+            prepare.merge('donto',self.day,self.meal,None,dict(self.meal,dinner=123))
+
+    def test_dinner_only_images(self):
+        day = dt.date.fromisoformat(self.day)
+        with patch.object(collect,'get') as fetch, patch.object(collect.Image,'open'), patch.object(collect,'ocr') as ocr:
+            fetch.return_value.content = b'photo'
+            ocr.side_effect = ['12월20일','','석식\n굴국밥\n석박지']
+            post = dict(shortcode='sample',taken_at_timestamp=1,display_url='https://a.cdninstagram.com/a')
+            self.assertEqual(collect.carousel([post],day),dict(self.meal,slide=1))
+            ocr.side_effect = ['석식','12월20일','국밥\n김치\n김구이\n만두','중식','12월19일']
+            row = collect.casa_menu([dict(type='image',url='https://a.kakaocdn.net/a')],'post',day)
+            self.assertEqual((row['menu'],row['dinner_slide']),('',1))
+            self.assertIn('국밥',row['dinner'])
+
+    def test_missing_distinct_from_error(self):
+        with patch.object(collect,'donto',side_effect=[None,TimeoutError()]):
+            self.assertEqual(collect.collect(0,collect.TODAY)[1]['state'],'missing')
+            self.assertEqual(collect.collect(0,collect.TODAY)[1]['state'],'error')
+
+    def test_preserve_keeps_bytes_and_allows_deploy(self):
+        raw = json.dumps(dict(date=collect.TODAY.isoformat(),list=[dict(self.meal,date=collect.TODAY.isoformat())]+self.empty[1:])).encode()
+        response = io.BytesIO(raw)
+        response.geturl = lambda: prepare.feed
+        with patch('prepare.urlopen',return_value=response), patch('prepare.version_download'), \
+             patch('prepare.Path.write_bytes') as save, patch('prepare.decide') as decide:
+            prepare.main(True)
+        save.assert_called_once_with(raw)
+        decide.assert_called_once_with('preserved')
+
+    def test_preserve_requires_today(self):
+        response = io.BytesIO(json.dumps(dict(date=self.day,list=self.empty)).encode())
+        response.geturl = lambda: prepare.feed
+        with patch('prepare.urlopen',return_value=response), self.assertRaises(ValueError):
+            prepare.main(True)
+
+class Schedule(unittest.TestCase):
+    def test_kst_windows_and_delayed_runs(self):
+        from ops.collection_window import allowed
+        from pathlib import Path
+        workflow = Path(__file__).with_name('.github').joinpath('workflows/menu.yml').read_text(encoding='utf8')
+        self.assertIn("- cron: '30 7,8 * * *'",workflow)
+        self.assertIn("if: steps.prepare.outputs.publish == 'true'",workflow)
+        self.assertIn("if: needs.collect.outputs.publish == 'true'",workflow)
+        for kind,hour,minute,expected in [('morning',9,0,True),('morning',13,1,False),
+                 ('morning',16,35,False),('evening',16,29,False),('evening',16,30,True),
+                 ('evening',17,30,True),('evening',18,50,True),('evening',19,1,False),
+                 ('manual',23,0,True)]:
+            now = dt.datetime(2026,12,20,hour,minute,tzinfo=collect.KST)
+            schedule = '30 7,8 * * *' if kind=='evening' else '0 4 * * *'
+            event = 'workflow_dispatch' if kind=='manual' else 'schedule'
+            self.assertEqual(allowed(now.astimezone(dt.timezone.utc),schedule,event),expected)

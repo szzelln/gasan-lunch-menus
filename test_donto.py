@@ -31,5 +31,5 @@ class LatestPost(unittest.TestCase):
 
     def test_no_fallback(self):
         self.assertIsNone(self.read(['12월 15일', '2025년 12월 16일']))
-        self.assertIsNone(self.read(['12월 16일', '석식\n저녁메뉴', '12월 17일']))
+        self.assertIsNone(self.read(['12월 16일', '석식\n저녁메뉴', '', '12월 17일']))
         self.assertIsNone(collect.carousel([]))

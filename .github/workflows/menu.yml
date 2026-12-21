@@ -3,6 +3,7 @@ on:
   schedule:
     - cron: '0,30 0-3 * * *'
     - cron: '0 4 * * *'
+    - cron: '30 7,8 * * *'
   workflow_dispatch:
     inputs:
       preserve_feed:
@@ -20,26 +21,25 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 6
     outputs:
-      publish: ${{ steps.window.outputs.open }}
+      publish: ${{ steps.prepare.outputs.publish }}
     steps:
-      - id: window
-        run: |
-          minute=$(TZ=Asia/Seoul date +%H%M)
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch || ( "$minute" > "0859" && "$minute" < "1301" ) ]]; then
-            echo "open=true" >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/checkout@v4
-        if: steps.window.outputs.open == 'true'
         with:
           persist-credentials: false
+      - id: window
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+        run: python ops/collection_window.py
       - name: Test and prepare Firebase files
+        id: prepare
         if: steps.window.outputs.open == 'true'
         env:
           OMP_THREAD_LIMIT: "1"
           KEEP: ${{ inputs.preserve_feed }}
         run: |
           python -m pip install -q pillow requests beautifulsoup4
-          python -m unittest test_casa test_donto test_yoon
+          python -m unittest test_casa test_donto test_yoon test_publication
+          node --test test_web.cjs
           if [[ "$KEEP" == true ]]; then
             python prepare.py --preserve-feed
           else
@@ -49,7 +49,7 @@ jobs:
             python prepare.py
           fi
       - uses: actions/upload-artifact@v4
-        if: steps.window.outputs.open == 'true'
+        if: steps.prepare.outputs.publish == 'true'
         with:
           name: hosting
           path: |

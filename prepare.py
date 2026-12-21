@@ -3,7 +3,7 @@ import json, os, re, sys, datetime as dt
 from pathlib import Path
 from urllib.request import urlopen
 from zoneinfo import ZoneInfo
-from collect import correct_menu
+from collect import correct_menu, KEYS
 
 def version_download(site):
     import shutil
@@ -23,65 +23,166 @@ def version_download(site):
     if old not in html:
         raise ValueError("Windows download link missing")
     page.write_text(html.replace(old, new), encoding="utf8")
-now=dt.datetime.now(ZoneInfo("Asia/Seoul"))
-today=now.date().isoformat()
-channels=['donto','_aKxdLs','_gdqxdn','_Bxebxon']
-def valid(v,i,day=today):
-    if not isinstance(v,dict) or v.get('date')!=day or not isinstance(v.get('menu'),str) or not 0<len(v['menu'])<900:return False
-    rule=r'https://www\.instagram\.com/donto_gasan/p/[A-Za-z0-9_-]+/' if i==0 else r'https://pf\.kakao\.com/'+channels[i]+r'/[0-9]+'
-    return bool(re.fullmatch(rule,v.get('post','')))
-assert not valid(dict(date=today,menu='테스트',post='https://www.instagram.com/donto_gasan/'),0)
-assert not valid(dict(date='2000-01-01',menu='테스트',post='https://www.instagram.com/donto_gasan/'),0)
+
+MEALS = ('menu', 'dinner')
 feed = os.getenv('MENU_FEED_URL', 'https://lunch-menus-27257.web.app/today.json')
-if __name__ == '__main__' and sys.argv[1:] == ['--preserve-feed']:
-    with urlopen(feed, timeout=15) as response:
+
+def valid_source(row, key, day):
+    if not isinstance(row, dict) or row.get('date') != day:
+        return False
+    rule = (r'https://www\.instagram\.com/donto_gasan/p/[A-Za-z0-9_-]+/' if key == 'donto'
+            else r'https://pf\.kakao\.com/' + re.escape(key) + r'/[0-9]+')
+    return isinstance(row.get('post'), str) and bool(re.fullmatch(rule, row['post']))
+
+def clean(value, key):
+    if not isinstance(value, str) or not 0 < len(value.strip()) < 900:
+        return ''
+    text = correct_menu(value.strip(), KEYS.index(key)).strip()
+    return text if len(text) < 900 else ''
+
+def photo(row, key, meal):
+    return row.get('dinner_slide' if meal == 'dinner' and key != 'donto' else 'slide')
+
+def merge(key, day, fresh, old, checked):
+    if not valid_source(old, key, day):
+        old = None
+    if not valid_source(fresh, key, day):
+        fresh = None
+    if not isinstance(checked, dict):
+        raise ValueError('Invalid review')
+    review = {'date': day, **checked}
+    if checked and (not valid_source(review,key,day) or any(
+            field in checked and checked[field] != '' and not clean(checked[field],key)
+            for field in MEALS)):
+        raise ValueError('Invalid review for '+key)
+    base = fresh or old or (review if checked and key != 'donto' else None)
+    if not base:
+        return None
+    # A separate cancellation notice can withdraw dinner without changing
+    # the lunch source. Keep that source and never copy food onto the notice.
+    closed = set(base.get('closed', []))
+    if closed and old and not any(base.get(field) for field in MEALS):
+        base = old
+        closed.update(old.get('closed', []))
+    if old and old['post'] == base['post']:
+        closed.update(field for field in old.get('closed', []) if not base.get(field))
+    result = dict(date=day, post=base['post'], menu='')
+    if closed:
+        result['closed'] = sorted(closed)
+
+    for meal in MEALS:
+        slide = photo(base,key,meal)
+        # A lost column can be recovered only if the other column confirms
+        # the same photo that previously contained both meals.
+        if key == '_Bxebxon' and slide is None and not base.get(meal) and old and old['post'] == base['post']:
+            other = photo(base,key,'dinner' if meal == 'menu' else 'menu')
+            if other == photo(old,key,meal) == photo(old,key,'dinner' if meal == 'menu' else 'menu'):
+                slide = other
+        if slide is not None and (type(slide) is not int or slide < 1):
+            raise ValueError('Invalid photo')
+        if meal in closed:
+            if fresh and fresh.get(meal):
+                print('::warning::Conflicting closure', key,day,meal)
+            continue
+        value = clean(base.get(meal),key)
+        if old and old['post'] == base['post'] and photo(old,key,meal) == slide:
+            previous = clean(old.get(meal),key)
+            if previous and (not value or len(previous.split(' · ')) > len(value.split(' · '))):
+                value = previous
+        if (meal in checked and checked['post'] == base['post']
+                and photo(checked,key,meal) == slide):
+            value = clean(checked[meal],key)
+        if value:
+            result[meal] = value
+            if slide is not None:
+                result['dinner_slide' if meal == 'dinner' and key != 'donto' else 'slide'] = slide
+    if result['menu'] or result.get('dinner') or (closed and old):
+        return result
+    return None
+
+def slots(rows):
+    if not isinstance(rows,list) or len(rows) != len(KEYS) or any(
+            row is not None and not isinstance(row,dict) for row in rows):
+        raise ValueError('Invalid feed slots')
+    return rows
+
+def build(today, rows, ahead, verified, cached, reports):
+    tomorrow = (dt.date.fromisoformat(today)+dt.timedelta(days=1)).isoformat()
+    targets = [(today,'list',slots(rows)),(tomorrow,'tomorrow',slots(ahead))]
+    expected = [(key,day) for day,_,_ in targets for key in KEYS]
+    if [(r['key'],r['date']) for r in reports] != expected:
+        raise ValueError('Missing or stale collection report')
+    errors = 0
+    found = 0
+    for report, row in zip(reports, rows+ahead):
+        key, day = report['key'], report['date']
+        if report['state'] != ('found' if row else 'error' if report['errors'] else 'missing'):
+            raise ValueError('Inconsistent collection report')
+        if report['errors']:
+            errors += 1
+            print('::warning::Collection' if __name__ == '__main__' else 'Collection warning',key,day,report['errors'])
+        if valid_source(row,key,day) and (row.get('closed') or any(clean(row.get(m),key) for m in MEALS)):
+            found += 1
+        elif row:
+            print('Rejected menu',key,day)
+    if not found and any(rows+ahead):
+        raise ValueError('All collected rows failed validation')
+    if errors and not found and (errors == len(expected) or any(
+            e['reason'] in ('unreadable','empty OCR','unverified meal layout','CalledProcessError','TimeoutExpired','UnidentifiedImageError')
+            for r in reports for e in r['errors'])):
+        raise ValueError('No usable results after collection errors')
+    yesterday = (dt.date.fromisoformat(today)-dt.timedelta(days=1)).isoformat()
+    doc = dict(date=today)
+    for day, field, incoming in targets:
+        prior = [None]*len(KEYS)
+        if cached['date'] == today:
+            prior = slots(cached.get(field, prior))
+        elif cached['date'] == yesterday and day == today:
+            prior = slots(cached.get('tomorrow',prior))
+        doc[field] = [merge(key,day,new,old,verified.get(day,{}).get(key,{}))
+                      for key,new,old in zip(KEYS,incoming,prior)]
+    if not any(doc['list']+doc['tomorrow']):
+        return None, 'empty'
+    if all(cached.get(k) == v for k,v in doc.items()):
+        return None, 'unchanged'
+    return doc, 'updated'
+
+def decide(reason):
+    publish = reason in ('updated','preserved')
+    print('Publication',reason)
+    for name,line in [('GITHUB_OUTPUT','publish='+str(publish).lower()),
+                      ('GITHUB_STEP_SUMMARY','Menu publication – '+reason)]:
+        if os.getenv(name):
+            with open(os.environ[name],'a',encoding='utf8') as output:
+                print(line,file=output)
+
+def main(preserve=False):
+    now=dt.datetime.now(ZoneInfo('Asia/Seoul'))
+    today=now.date().isoformat()
+    with urlopen(feed,timeout=15) as response:
         if response.geturl() != feed:
             raise ValueError('Expected direct feed')
-        raw = response.read()
-    current = json.loads(raw)
-    if current.get('date') != today or len(current['list']) != len(channels) or not any(current['list']):
-        raise ValueError('No current feed to preserve')
-    Path('site/today.json').write_bytes(raw)
-    version_download(Path('site'))
-    raise SystemExit(0)
-rows=json.loads(Path('menus.json').read_text())
-assert len(rows)==4
-old=[None]*4
-try:
+        raw=response.read()
+    cached=json.loads(raw)
+    dt.date.fromisoformat(cached['date'])
+    slots(cached['list'])
+    site=Path('site')
+    if preserve:
+        if cached['date'] != today or not any(row and any(row.get(m) for m in MEALS) for row in cached['list']):
+            raise ValueError('No current feed to preserve')
+        reason='preserved'
+    else:
+        def load(name):
+            return json.loads(Path(name+'.json').read_text(encoding='utf8'))
+        doc,reason=build(today,load('menus'),load('tomorrow'),load('verified'),cached,load('collection'))
+        if doc is None:
+            decide(reason)
+            return
+        doc['checked']=now.strftime('%H:%M')
+        raw=json.dumps(doc,ensure_ascii=False).encode()
+    (site/'today.json').write_bytes(raw)
+    version_download(site)
+    decide(reason)
 
-    with urlopen(feed,timeout=10) as r:
-        cached=json.load(r)
-        if cached['date']==today and len(cached['list'])==4:old=cached['list']
-except Exception as e:print('No usable cache',type(e).__name__)
-for i,v in enumerate(rows):
-    if i==0:
-        if not valid(v,i):rows[i]=None
-        continue
-    if not valid(v,i): rows[i]=old[i] if valid(old[i],i) else None
-    elif valid(old[i],i) and old[i]['post']==v['post'] and len(old[i]['menu'].split(' · '))>len(v['menu'].split(' · ')):
-        rows[i]={**v,'menu':old[i]['menu']}
-
-tomorrow=(now.date()+dt.timedelta(days=1)).isoformat()
-ahead=json.loads(Path('tomorrow.json').read_text(encoding='utf8'))
-assert len(ahead)==4
-ahead=[v if valid(v,i,tomorrow) else None for i,v in enumerate(ahead)]
-verified=json.loads(Path('verified.json').read_text(encoding='utf8'))
-for day, meals in ((today, rows), (tomorrow, ahead)):
-    for i, row in enumerate(meals):
-        key = 'donto' if i == 0 else channels[i]
-        checked = verified.get(day, {}).get(key, {})
-        if row and checked.get('post') == row['post'] and (
-                'slide' not in checked or checked['slide'] == row.get('slide')):
-            row.update({field: checked[field] for field in ('menu', 'dinner') if field in checked})
-        elif row is None and i != 0 and valid({**checked, 'date': day}, i, day):
-            row = meals[i] = {**checked, 'date': day}
-        if row:
-            for meal in ('menu', 'dinner'):
-                if meal in row:
-                    row[meal] = correct_menu(row[meal], i)
-if not any(rows):
-    raise ValueError('No current menus, keeping published feed')
-doc=dict(date=today,checked=now.strftime('%H:%M'),list=rows,tomorrow=ahead)
-Path('site/today.json').write_text(json.dumps(doc,ensure_ascii=False),encoding='utf8')
-print('STATUS public menus', [bool(v) for v in rows])
-version_download(Path("site"))
+if __name__ == '__main__':
+    main(sys.argv[1:] == ['--preserve-feed'])
