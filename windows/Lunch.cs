@@ -416,6 +416,7 @@ class Lunch:Window {
    if(!canReadSources||Donto(x))return;
    if(x.day==stamp&&HasMeal(x.menu)&&shared!=null&&FindMenu(x,shared.list,stamp,true)!=null)return;
    if(x.feed==null || (x.day==stamp && x.manual))return;
+   if(Kakao.Channel(x.feed)==Kakao.Casa&&x.day==stamp&&HasMeal(x.menu))return;
    try{
     var link=x.feed;var channel=Kakao.Channel(link);
     var f=await Task.Run(()=>channel==""?Feed.Read(link,now):Kakao.Read(channel,now));
@@ -600,6 +601,22 @@ class Lunch:Window {
     return 0;
    }catch(Exception e){File.WriteAllText("work/publiccheck.txt",e.Message);return 45;}
   }
+  if(args.Length==1&&args[0]=="casacheck"){
+   try{
+    var fixtures=json.Deserialize<Feed[]>(File.ReadAllText("work/casa-fixtures.json"));
+    if(fixtures==null||fixtures.Length==0)return 81;
+    foreach(var row in fixtures){
+     var d=DateTime.ParseExact(row.date,"yyyy-MM-dd",CultureInfo.InvariantCulture);
+     var data=File.ReadAllBytes("work/"+row.date+".jpg");
+     string reason;
+     string text=Kakao.ReadCasa(data,d,d.ToString("M월 d일"),out reason);
+     File.AppendAllText("work/casa-log.txt",row.post+" slide "+row.slide+" "+reason+"\n"+text+"\n");
+     if(!HasMeal(row.menu)||text!=row.menu)return 82;
+     if(Kakao.NearbyText(data,true,d.AddDays(1),"")!=null||Kakao.NearbyText(data,true,d.AddDays(-1),"")!=null)return 83;
+    }
+    return 0;
+   }catch(Exception e){File.AppendAllText("work/casa-log.txt",e.ToString());return 84;}
+  }
   if(args.Length>0 && args[0]=="livecheck"){
    try{
     var today=Now;
@@ -615,9 +632,17 @@ class Lunch:Window {
     if(win.shops.Count!=4||win.shops[1].feed!=Kakao.Y)return 13;
     var results=new List<Feed>{a};
     foreach(var key in new[]{Kakao.Ss,Kakao.Casa}){
-     var near=Task.Run(()=>Kakao.Read(key,today)).Result;
+     var near=Task.Run(()=>Kakao.Read(key,today,message=>File.AppendAllText("work/check.txt","\n"+message))).Result;
      File.AppendAllText("work/check.txt","\n"+near.post+" "+near.menu+near.reason);
      if(near.post==null||near.menu==null)return 17;
+     if(key==Kakao.Casa){
+      File.AppendAllText("work/check.txt","\n"+near.date+" slide "+near.slide);
+      if(near.date!=today.ToString("yyyy-MM-dd")||near.slide<1||near.menu.Contains("석식"))return 18;
+      if(File.Exists("work/casa-fixtures.json")){
+       var expected=json.Deserialize<Feed[]>(File.ReadAllText("work/casa-fixtures.json")).FirstOrDefault(v=>v.date==near.date);
+       if(expected!=null&&(near.post!=expected.post||near.slide!=expected.slide||near.menu!=expected.menu))return 19;
+      }
+     }
      var shop=win.shops.Single(x=>Kakao.Channel(x.feed)==key);
      shop.menu=near.menu;shop.day=near.date;shop.post=near.post;results.Add(near);
     }
@@ -630,6 +655,7 @@ class Lunch:Window {
    }catch(Exception ex){File.WriteAllText("work/check.txt",ex.ToString());return 14;}
   }
   if(args.Length>0 && args[0]=="test"){
+   if(!Kakao.CasaSelfTest())return 37;
    var monday=new DateTime(2026,12,21);
    if(!Kakao.YoonWindow(monday.AddDays(-3),monday)||!Kakao.YoonWindow(monday.AddDays(-7),monday)||
       Kakao.YoonWindow(monday.AddDays(-8),monday)||Kakao.YoonWindow(monday.AddDays(1),monday))return 35;

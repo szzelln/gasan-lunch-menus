@@ -12,7 +12,7 @@ using Windows.Storage.Streams;
 using System.Threading;
 using System.Collections.Generic;
 
-internal static class Kakao {
+internal static partial class Kakao {
  public const string Y="https://pf.kakao.com/_aKxdLs/posts", S="https://pf.kakao.com/_NHxgEn/posts";
  public static string Channel(string url){
   return Regex.Match(url??"", @"\Ahttps://pf\.kakao\.com/(_[A-Za-z0-9]+)(?:/posts)?/?(?:\?[^#]*)?\z").Groups[1].Value;
@@ -176,10 +176,8 @@ internal static class Kakao {
   var pic=new BitmapImage();pic.BeginInit();pic.CacheOption=BitmapCacheOption.OnLoad;pic.StreamSource=new MemoryStream(data);pic.EndInit();
   if(pic.PixelWidth<500)return "";
   if(day.HasValue){
-   var header=Regex.Replace(string.Join("",CasaLines(pic,.144,.506,.303,.525,4)),@"\s+","");
-   // Windows OCR sometimes reads the day suffix as a digit or the lunch label as 죠식.
-   header=Regex.Replace(header,@"(월\d{1,2})2(?=[월화수목금토일])","$1일");
-   if(!Regex.IsMatch(header,"(?:중|죠)식")||!MatchesDate(header,day.Value))return "";
+   string reason;
+   return CasaLunch(pic,day.Value,out reason)??"";
   }
   return string.Join("|",CasaLines(pic,.137,.533,.316,.788,scale));
  }
@@ -192,10 +190,13 @@ internal static class Kakao {
    (!m.Groups[3].Success||m.Groups[3].Value=="일월화수목금토"[(int)today.DayOfWeek].ToString());
  }
  public static string NearbyText(byte[] data,bool casa,DateTime day,string caption){
-  if(casa&&Regex.IsMatch(caption??"",@"\d{1,2}\s*월\s*\d{1,2}\s*일")&&!MatchesDate(caption,day))return null;
-  string[] lines=LunchLines(data,casa,3,day).Split('|');
-  int header=casa?-1:Array.FindIndex(lines,0,Math.Min(4,lines.Length),line=>MatchesDate(line,day));
-  if(!casa&&header<0)return null;
+  if(casa){
+   string reason;
+   return ReadCasa(data,day,caption,out reason);
+  }
+  string[] lines=LunchLines(data,false,3,day).Split('|');
+  int header=Array.FindIndex(lines,0,Math.Min(4,lines.Length),line=>MatchesDate(line,day));
+  if(header<0)return null;
   var foods=new List<string>();
   foreach(string raw in lines.Skip(header+1)){
    var t=Regex.Replace(raw,@"\s","");if(t.Contains("재료공급")||t.Contains("원두")||t.Contains("국법"))break;
@@ -203,17 +204,6 @@ internal static class Kakao {
    t=t.Replace("양넘","양념").Replace("케잡","케찹").Replace("짓갈","젓갈").Replace("통들께","통들깨");
    if(t=="양념잎지")t="양념깻잎지";
    t=Regex.Replace(t,@"(?<=/)세우[짓젓]$","새우젓");
-   if(casa){
-    t=t.Replace("삼겹살꽈리고주불고기","삼겹살꽈리고추불고기").Replace("오징억&브로콜리숙회","오징어&브로콜리숙회").Replace("스위트콘김지전","스위트콘김치전");
-    if(t=="과두기")t="깍두기";
-    if(t=="그린섄력드"||t=="그린일력드")t="그린샐러드";
-    t=Regex.Replace(t,"김지[공콩]나물국","김치콩나물국");
-    t=Regex.Replace(t,"^돼.{1,2}칼미찕$","돼지갈비찜");
-    t=Regex.Replace(t,"^수새소역닭경.정.*$","수제소떡닭강정");
-    t=t.Replace("꽈리에주리알","꽈리메추리알").Replace("오징의조무짐","오징어초무침").Replace("오징어조무짐","오징어초무침").Replace("잔지국수","잔치국수").Replace("정포북새김가루","청포묵채김가루").Replace("참1법s무짐","참깨무침");
-    t=Regex.Replace(t,"그린[셜일].{1,2}드","그린샐러드");
-    t=Regex.Replace(t,@"일\+?Et리김지","알타리김치");
-   }
    if(t.Length>=2&&t.Length<35&&Regex.IsMatch(t,@"^[가-힣&./(),+]+$"))foods.Add(t.Replace(".","·"));
   }
   return foods.Count>=3?string.Join(" · ",foods.Select(v=>v.Replace("·",", "))):null;
@@ -266,7 +256,7 @@ internal static class Kakao {
   }
   return new Feed{reason="오늘 점심 식단 미확인"};
  }
- public static Feed Read(string channel,DateTime today){
+ public static Feed Read(string channel,DateTime today,Action<string> diagnostic=null){
   var raw=Get("https://pf.kakao.com/rocket-web/web/profiles/"+channel+"/posts",2000000);
   var posts=new JavaScriptSerializer().Deserialize<Posts>(Encoding.UTF8.GetString(raw));
   if(posts==null||posts.items==null)throw new InvalidDataException();
@@ -282,14 +272,25 @@ internal static class Kakao {
    if(Nearby(channel)){
     bool casa=channel==Casa;
     var caption=string.Join(" ",(p.contents??new Content[0]).Where(c=>c.t=="text").Select(c=>c.v as string));
-    if(casa&&Regex.IsMatch(caption,@"\d{1,2}\s*월\s*\d{1,2}\s*일")&&!MatchesDate(caption,today))continue;
+    if(casa&&!CasaCaption(caption,today)){
+     if(diagnostic!=null)diagnostic(p.id+" caption mismatch");
+     continue;
+    }
     tried++;
     var photos=p.media.Where(m=>m.type=="image"&&Regex.IsMatch(m.url??"",@"^https://[a-z0-9.-]+\.kakaocdn\.net/"));
     foreach(var pic in casa?photos.Reverse():photos.Take(10)){
      try{
-      var text=NearbyText(Get(pic.url,8000000),casa,today,caption);
-      if(text!=null)return new Feed{date=today.ToString("yyyy-MM-dd"),menu=text,post="https://pf.kakao.com/"+channel+"/"+p.id};
-     }catch(WebException){}catch(IOException){}catch(NotSupportedException){}catch(ArgumentException){}
+      var data=Get(pic.url,8000000);
+      int slide=Array.IndexOf(p.media,pic)+1;
+      string reason=null;
+      var text=casa?ReadCasa(data,today,caption,out reason):NearbyText(data,false,today,caption);
+      if(casa&&diagnostic!=null)diagnostic("Casa "+p.id+" slide "+slide+" "+reason);
+      if(text!=null)return new Feed{date=today.ToString("yyyy-MM-dd"),menu=text,slide=slide,post="https://pf.kakao.com/"+channel+"/"+p.id};
+     }catch(Exception e){
+      if(!(e is WebException||e is IOException||e is NotSupportedException||e is ArgumentException||
+           e is FileFormatException||e is System.Runtime.InteropServices.COMException))throw;
+      if(diagnostic!=null)diagnostic(p.id+" slide "+(Array.IndexOf(p.media,pic)+1)+" "+e.GetType().Name);
+     }
     }
     continue;
    }

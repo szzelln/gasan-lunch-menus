@@ -1,0 +1,154 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Collections.Generic;
+using System.Text.RegularExpressions;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+internal static partial class Kakao {
+ static bool CasaCaption(string caption,DateTime day){
+  string text=Regex.Replace(caption??"",@"\s+","");
+  var years=Regex.Matches(text,@"(20\d{2})[년./-]");
+  foreach(Match m in years)if(m.Groups[1].Value!=day.Year.ToString())return false;
+  text=Regex.Replace(text,@"(?<!\d)(20\d\d)[./-](\d{1,2})[./-](\d{1,2})(?!\d)","$1년$2월$3일");
+  text=Regex.Replace(text,@"(?<!\d)(\d{1,2})[./-](\d{1,2})(?!\d)","$1월$2일");
+  var dates=Regex.Matches(text,@"\d{1,2}월\d{1,2}일");
+  return dates.Count==0||dates.Count==1&&MatchesDate(text,day);
+ }
+
+ internal static string ReadCasa(byte[] data,DateTime day,string caption,out string reason){
+  reason="caption mismatch";
+  if(!CasaCaption(caption,day))return null;
+  reason="invalid photo";
+  if(data==null||data.Length==0)return null;
+  var pic=new BitmapImage();
+  try{
+   using(var stream=new MemoryStream(data)){
+    pic.BeginInit();pic.CacheOption=BitmapCacheOption.OnLoad;pic.StreamSource=stream;pic.EndInit();
+   }
+  }catch(NotSupportedException){return null;}catch(FileFormatException){return null;}catch(IOException){return null;}
+  return CasaLunch(pic,day,out reason);
+ }
+
+ // Only the left panel is lunch. Locate its horizontal rules before reading text.
+ static string CasaLunch(BitmapImage pic,DateTime day,out string reason){
+  int w=pic.PixelWidth,h=pic.PixelHeight;
+  reason="unsupported dimensions";
+  if(w<500||h<400||w>4000||h>4000)return null;
+  var bgr=new FormatConvertedBitmap(pic,PixelFormats.Bgr24,null,0);
+  int left=(int)Math.Round(w*.13264),width=(int)Math.Round(w*.17917);
+  int pad=(int)Math.Round(w*.00972);
+  var px=new byte[width*h*3];
+  bgr.CopyPixels(new System.Windows.Int32Rect(left,0,width,h),px,width*3,0);
+  var ink=new byte[width*h];
+  var edges=new int[h];
+  var counts=new int[h];
+  int step=Math.Max(1,(int)Math.Round(h*.00185));
+  for(int y=(int)(h*.46);y<h*.86;y++){
+   for(int x=pad;x<=width-pad;x++){
+    int i=y*width+x,j=i*3;
+    ink[i]=Math.Min(px[j],Math.Min(px[j+1],px[j+2]));
+    if(ink[i]<146)counts[y]++;
+    if(px[j+1]+24<Math.Min(px[j+1-step*width*3],px[j+1+step*width*3]))edges[y]++;
+   }
+  }
+  int top=0,mid=0;
+  for(int y=(int)(.48*h);y<.54*h;y++){
+   if(edges[y]<width*.22)continue;
+   int second=BestRule(edges,h,(double)y/h+.012,(double)y/h+.023);
+   if(edges[y]+edges[second]>edges[top]+edges[mid]){top=y;mid=second;}
+  }
+  int bottom=BestRule(edges,h,(double)mid/h+.24,(double)mid/h+.29);
+  reason="lunch table not located";
+  if(edges[top]<width*.22||edges[mid]<width*.22||edges[bottom]<width*.18)return null;
+  bool matched=false;
+  foreach(double y in new[]{.506,(top+1.1)/h,.513}.Distinct()){
+   if(Math.Abs(y*h-top)>.012*h)continue;
+   var header=Regex.Replace(string.Join("",CasaLines(pic,.144,y,.303,y+.019,4)),@"\s+","");
+   header=Regex.Replace(header,@"(월\d{1,2})2(?=[월화수목금토일])","$1일");
+   reason="header "+y.ToString("F3")+" "+header;
+   if(Regex.IsMatch(header,"석식|저녁|샐러드"))return null;
+   if(!Regex.IsMatch(header,@"\d{1,2}월\d{1,2}일"))continue;
+   if(!CasaCaption(header,day))return null;
+   if(Regex.IsMatch(header,"(?:중|죠)식")){matched=true;break;}
+  }
+  if(!matched)return null;
+  // Separate rows at low-ink gaps and exclude the footer rule and extras below it.
+  var foods=new List<string>();
+  int start=-1;
+  for(int y=mid+step;y<=bottom-1;y++){
+   if(y<bottom-1&&counts[y]>=Math.Round(width*.027)){
+    if(start<0)start=y;
+    continue;
+   }
+   if(start<0)continue;
+   if(y-start>=h*.006){
+    var food=CasaRow(ink,width,pad,start,y);
+    if(food==null){
+     reason+=" uncertain row "+start+"-"+y;
+     return null;
+    }
+    foods.Add(food);
+   }
+   start=-1;
+  }
+  reason+=" rows "+foods.Count;
+  return foods.Count>=4&&foods.Count<=20?string.Join(" · ",foods):null;
+ }
+ static int BestRule(int[] edges,int height,double from,double to){
+  int best=(int)(from*height);
+  for(int y=best+1;y<to*height;y++)if(edges[y]>edges[best])best=y;
+  return best;
+ }
+
+ static string CasaRow(byte[] ink,int width,int pad,int start,int end){
+  int height=end-start+14;
+  var votes=new Dictionary<string,int>();
+  // Re-read each row until two scales agree. Last pass uses binary contrast.
+  foreach(double scale in new[]{1.8,2.5,3.0,2.0}){
+   var pixels=Enumerable.Repeat((byte)255,width*height).ToArray();
+   for(int y=start;y<end;y++)for(int x=pad;x<=width-pad;x++){
+    int value=ink[y*width+x];
+    pixels[(y-start+7)*width+x]=(byte)(scale==2?(value<145?0:255):Math.Min(255,Math.Max(0,(value-75)*3)));
+   }
+   var row=BitmapSource.Create(width,height,96,96,PixelFormats.Gray8,null,pixels,width);
+   var big=new TransformedBitmap(row,new ScaleTransform(scale*(scale==2?1.25:1.38),scale));
+   var raw=Regex.Replace(Recognize(Encode(big)).Text,@"\s+","");
+   var food=CasaFood(raw);
+   if(food==null)continue;
+   int count;
+   votes.TryGetValue(food,out count);
+   votes[food]=count+1;
+   if(count>0&&votes.Count==1)return food;
+  }
+  var agreed=votes.Where(pair=>pair.Value>=2).ToArray();
+  return agreed.Length==1?agreed[0].Key:null;
+ }
+ internal static bool CasaSelfTest(){
+  var day=new DateTime(2026,12,21);
+  return CasaCaption("12월 21일 월요일 메뉴",day)&&!CasaCaption("12월 21일 화요일",day)&&
+   !CasaCaption("2025/12/21",day)&&!CasaCaption("12/17",day)&&!CasaCaption("12월 17일, 12월 21일",day)&&
+   CasaFood("생선까스&")==null&&CasaFood("석식")==null&&CasaFood("생과일")=="생과일";
+ }
+ static string CasaFood(string t){
+  // Only normalize observed variants within the lunch column.
+  if(t.Length<2||t.Length>35||t.EndsWith("&")||Regex.IsMatch(t,"석식|중식|원산지|원두|아이스크림|메뉴"))return null;
+  t=t.Replace("삼겹살꽈리고주불고기","삼겹살꽈리고추불고기").Replace("오징억&브로콜리숙회","오징어&브로콜리숙회")
+   .Replace("스위트콘김지전","스위트콘김치전").Replace("김지우동","김치우동").Replace("오븐지즈불닭","오븐치즈불닭")
+   .Replace("구운짜래김","구운파래김").Replace("양녈장","양념장").Replace("오의백목의무짐","오이백목이무침");
+  t=Regex.Replace(t,@"^(?:옥r기|폭r기|복r기|육미)밥/[백팩][이미]밥$","흑미밥/백미밥");
+  t=Regex.Replace(t,@"^배주우겨\^l국$","배추우거지국");
+  t=Regex.Replace(t,@"^삼겹살네리[약와]꽤구의$","삼겹살데리야끼구이");
+  t=Regex.Replace(t,@"^방가루세우튀김&결리S$","빵가루새우튀김&칠리S");
+  t=Regex.Replace(t,@"^그릴소세지구의&어스하드S$","그릴소세지구이&머스타드S");
+  t=Regex.Replace(t,@"^그린[섇섈첄][근력]1?드$","그린샐러드");
+  t=Regex.Replace(t,@"^장그t백숙$","장각백숙");
+  t=Regex.Replace(t,@"^오징[의어]&브로[콜클]리숙회$","오징어&브로콜리숙회");
+  t=Regex.Replace(t,@"^생[선신](?:11t|T1t)스&[여의]니언S$","생선까스&어니언소스");
+  t=Regex.Replace(t,@"^(?:아삭이고주&穹장|Ot삭의고주&瞖장)$","아삭이고추&쌈장");
+  if(t=="일Et리김지"||t=="알탁리김직")t="알타리김치";
+  if(t=="과두기")t="깍두기";
+  return Regex.IsMatch(t,@"^[가-힣&./(),+]+S?$")?t:null;
+ }
+}
