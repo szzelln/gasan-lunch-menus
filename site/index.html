@@ -7,7 +7,15 @@
 <div class="info">식당 이름을 누르면 에이스하이엔드타워 3차에서 출발하는 도보 길찾기가 열려요.<br>열어 둔 페이지에서 10분마다 새 식단을 확인해요.<br>사진에서 읽은 메뉴는 실제와 다를 수 있어요. 알레르기 정보는 식당에 직접 확인해 주세요.</div></main><script>(function client(shops,dated){
 const $=s=>document.querySelector(s),today=()=>new Date(Date.now()+32400000).toISOString().slice(0,10);
 const flipped=new Set(),nextDate=()=>new Date(Date.now()+33*3600000).toISOString().slice(0,10);
-let ahead=[];
+let ahead=[],statuses={};
+function missingText(id,meal){
+ const state=statuses[id]?.[meal];
+ if(state==='connection')return '식당 채널 연결 실패 · 원문을 확인해 주세요';
+ if(state==='posted')return '오늘 게시물 확인 · 원문에서 메뉴를 확인해 주세요';
+ if(state==='unreadable')return '메뉴판 판독 보류 · 원문을 확인해 주세요';
+ if(state==='closed')return meal==='menu'?'점심 미제공':'저녁 미제공';
+ return meal==='menu'?'오늘 점심 식단 미확인 · 원문을 확인해 주세요':'오늘 저녁 메뉴 미확인';
+}
 let stars=[],only=false,evening=false,items=[],date='',job=0,worker,loading=false;
 try{stars=JSON.parse(localStorage.gasanStars||'[]')}catch{}
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
@@ -20,13 +28,15 @@ function draw(){
  const next=ahead[i]?.date===nextDate()&&(evening?ahead[i]?.dinner:ahead[i]?.menu)?ahead[i]:null,back=!!next&&flipped.has(i);
  const [name,place,cost,time,id,link,coords,label]=shops[i],v=back?next:items[i],star=stars.includes(i);
  const slide=i===0&&Number.isInteger(v?.slide)&&v.slide>1&&v.slide<=20?v.slide:0;
- const url=v?.post?v.post+(slide?'?img_index='+slide:''):link||'https://pf.kakao.com/'+id+'/posts';
+ const posted=!back&&statuses[id]?.post;
+ const source=typeof posted==='string'&&posted.startsWith('https://pf.kakao.com/'+id+'/')?posted:null;
+ const url=v?.post?v.post+(slide?'?img_index='+slide:''):source||link||'https://pf.kakao.com/'+id+'/posts';
  const route='https://map.naver.com/p/directions/14124437.2359,4505999.5755,에이스하이엔드타워3차,,SIMPLE_POI/'+coords+','+encodeURIComponent(name+' '+label)+',,SIMPLE_POI/-/walk';
  const food=(evening?v?.dinner:v?.menu)?.split(/\s*·\s*/).filter(Boolean)||[];
  const arrow=(left,active)=>!active?'':'<button class="turn'+(left?' back':'')+'" data-turn="'+i+'" data-side="'+(left?'left':'right')+'" aria-label="'+name+(left?' 오늘':' 내일')+' 메뉴" title="'+(left?'오늘':'내일')+' 메뉴"><svg width="17" height="17" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3L10 8L5 13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>';
  return '<article class="c'+i+'"><header><a class="title" href="'+route+'" target="_blank" rel="noopener" title="네이버 지도 도보 길찾기"><svg width="18" height="21" viewBox="0 0 20 24"><path fill="currentColor" fill-rule="evenodd" d="M10 23Q1 14 1 10a9 9 0 1 1 18 0q0 4-9 13M6 10a4 4 0 1 0 8 0 4 4 0 1 0-8 0"/></svg>'+name+'</a><button data-i="'+i+'" aria-pressed="'+star+'" aria-label="'+name+' 즐겨찾기" class="star">'+(star?'★':'☆')+'</button></header><section>'+place+'<span>'+time+'</span></section>'+
  '<div class="dayrow">'+arrow(true,back)+'<div>'+
- (food.length?'<ul>'+food.map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul>':'<p>'+(v?.ocr?'메뉴판을 읽고 있어요…':loading?'오늘 식단 확인 중…':(evening?'오늘 저녁 메뉴 미확인':v?.closed?.includes('menu')?'점심 미제공':'오늘 점심 식단 미확인 · 원문을 확인해 주세요'))+'</p>')+
+ (food.length?'<ul>'+food.map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul>':'<p>'+(v?.ocr?'메뉴판을 읽고 있어요…':loading?'오늘 식단 확인 중…':(!evening&&v?.closed?.includes('menu')?'점심 미제공':missingText(id||'donto',evening?'dinner':'menu')))+'</p>')+
  '</div>'+arrow(false,!!next&&!back)+'</div>'+
  '<footer><b>'+cost+'원</b>'+(back?'<small class="tomorrow">'+(evening?'내일 저녁':'내일 식단')+' · '+next.date.slice(5).replace('-','/')+'</small>':(evening?'<small>오늘 저녁</small>':'<small>오늘 식단</small>'))+'<a href="'+esc(url)+'" title="'+(slide?'인스타그램 사진 '+slide+'장째':'원문보기')+'" rel="noopener" target="_blank">원문보기</a></footer></article>';
  }).join('')||(evening?'<p>확인된 저녁 메뉴가 없어요.</p>':'<p>점심반에서 ☆을 누르면 모아 볼 수 있어요.</p>');
@@ -37,7 +47,7 @@ $('#fav').onclick=()=>{only=true;evening=false;flipped.clear();draw()};
 $('#list').onclick=e=>{const turn=e.target.closest('[data-turn]');if(turn){if(turn.disabled)return;const k=+turn.dataset.turn;if(turn.dataset.side==='left')flipped.delete(k);else if(ahead[k]?.date===nextDate())flipped.add(k);draw();$('[data-turn="'+k+'"]:enabled')?.focus({preventScroll:true});return}let b=e.target.closest('[data-i]');if(!b)return;let i=+b.dataset.i;stars=stars.includes(i)?stars.filter(x=>x!==i):stars.concat(i);try{localStorage.gasanStars=JSON.stringify(stars)}catch{}draw();$('[data-i="'+i+'"]')?.focus({preventScroll:true})};
 async function refresh(){
  const n=++job;loading=true;$('#refresh').disabled=true;
- if(date!==today()){date=today();items=ahead.map(v=>v?.date===date?v:null);ahead=[];flipped.clear();draw()}
+ if(date!==today()){date=today();statuses={};items=ahead.map(v=>v?.date===date?v:null);ahead=[];flipped.clear();draw()}
  $('#status').textContent='확인 중…';
  try{
  const r=await fetch('./today.json?m='+Math.floor(Date.now()/60000),{cache:'no-store'});if(!r.ok)throw Error();const data=await r.json();
@@ -45,6 +55,7 @@ async function refresh(){
  date=today();
  const yesterday=new Date(Date.parse(date)-86400000).toISOString().slice(0,10);
  const forDate=(rows,day)=>(rows||[]).map(v=>v?.date===day?v:null);
+ statuses=data.status?.[date]||{};
  ahead=data.date===date?forDate(data.tomorrow,nextDate()):[];
  items=forDate(data.date===date?data.list:data.date===yesterday?data.tomorrow:[],date);
  for(const k of flipped)if(!ahead[k])flipped.delete(k);

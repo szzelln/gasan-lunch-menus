@@ -1,4 +1,6 @@
 import datetime
+import json
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
@@ -6,6 +8,29 @@ import collect
 
 
 class CasaAlbum(unittest.TestCase):
+    def test_shifted_grid_and_blank_photos(self):
+        from PIL import Image, ImageDraw
+        for offset in (0,25,-18):
+            image = Image.new('RGB',(1000,700),'white')
+            draw = ImageDraw.Draw(image)
+            left,top = 100+offset,310+offset
+            draw.rectangle((left,top,left+190,top+230),outline='black')
+            draw.line((left,top+14,left+190,top+14),fill='black')
+            for i in range(8):
+                y=top+19+25*i
+                draw.rectangle((left+40,y,left+150,y+10),fill='black')
+            panel=collect.casa_table.locate(image,False)
+            self.assertEqual(len(panel[2]),8)
+        self.assertIsNone(collect.casa_table.locate(Image.new('RGB',(800,600)),False))
+
+    def test_shared_states(self):
+        cases = json.loads(Path(__file__).with_name('casa_cases.json').read_text(encoding='utf8'))
+        for case in cases['dates']:
+            day = datetime.date.fromisoformat(case['day'])
+            self.assertEqual(collect.casa_table.date_matches(case['header'],day),case['expected'],case)
+        for case in cases['states']:
+            self.assertEqual(collect.missing_state(case['post'],case['failed'],case['table']),case['expected'])
+
     def test_menu_can_appear_anywhere(self):
         dates = datetime.date(2026, 12, 17)
         media = [{'type': 'image', 'url': f'https://a.kakaocdn.net/{i}'} for i in range(1, 14)]
@@ -48,6 +73,29 @@ class CasaAlbum(unittest.TestCase):
             self.assertTrue(row['menu'].startswith('김치찌개'))
             self.assertTrue(row['dinner'].startswith('얼갈이국'))
             self.assertIsNone(collect.casa_menu(media, 'post', datetime.date(2026, 12, 2)))
+
+    def test_retries_only_unresolved_rows(self):
+        calls = []
+        def read(image,box,scale,mode):
+            calls.append(box)
+            return '국밥' if box != 1 or scale > 3 else ''
+        self.assertEqual(collect.casa_table.read_rows(None,range(4),read),['국밥']*4)
+        self.assertEqual(calls,[0,0,1,1,1,2,2,3,3])
+        def disagree(image,box,scale,mode):
+            return {3:'국밥',4:'쌀밥',5:'비빔밥'}[scale]
+        self.assertEqual(collect.casa_table.read_rows(None,range(4),disagree),[])
+
+    def test_broken_photo_and_connection_are_distinct(self):
+        day = collect.TODAY
+        post = dict(id=1,status='published',published_at=int(collect.time.time()*1000),
+                    contents=[dict(t='text',v=day.strftime('%m월 %d일 메뉴'))],
+                    media=[dict(type='image',url='https://a.kakaocdn.net/1')])
+        with patch.object(collect,'get') as fetch:
+            fetch.return_value.json.return_value = {'items':[post]}
+            fetch.return_value.content = b'broken'
+            self.assertEqual(collect.collect(3,day)[1]['status']['menu'],'posted')
+            fetch.side_effect = collect.requests.ConnectionError()
+            self.assertEqual(collect.collect(3,day)[1]['status']['menu'],'connection')
 
     def test_public_text_corrections(self):
         for restaurant, raw, expected in [

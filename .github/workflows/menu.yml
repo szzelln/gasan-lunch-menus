@@ -7,6 +7,10 @@ on:
     - cron: '30 7,8 * * *'
   workflow_dispatch:
     inputs:
+      backup_at:
+        description: KST timestamp supplied only by the backup scheduler
+        type: string
+        required: false
       preserve_feed:
         description: Keep today's published feed for a web or Windows release
         type: boolean
@@ -29,6 +33,7 @@ jobs:
           persist-credentials: false
       - id: window
         env:
+          BACKUP: ${{ inputs.backup_at }}
           SCHEDULE: ${{ github.event.schedule }}
         run: python ops/collection_window.py
       - name: Test and prepare Firebase files
@@ -80,6 +85,7 @@ jobs:
           service_account: menu-hosting@lunch-menus-27257.iam.gserviceaccount.com
       - name: Deploy and check Firebase Hosting
         run: |
+          python -c "import datetime as d,json; today=d.datetime.now(d.timezone(d.timedelta(hours=9))).date(); assert json.load(open('site/today.json'))['date']==str(today), 'Expired feed'"
           firebase deploy --only hosting --project lunch-menus-27257 --non-interactive
           for file in today.json release.json JikdingGeupsikpyo-Windows.zip GasanLunch-Windows.zip; do
             curl -fsS --retry 3 "https://lunch-menus-27257.web.app/$file?check=$GITHUB_RUN_ID" -o downloaded

@@ -88,6 +88,43 @@ class Publication(unittest.TestCase):
         replaced = dict(lunch,slide=4)
         self.assertEqual(prepare.merge(key,self.day,replaced,old,{}),replaced)
 
+    def test_casa_hashes_are_per_meal(self):
+        key = '_Bxebxon'
+        post = 'https://pf.kakao.com/_Bxebxon/7'
+        a,b,c = 'a'*64,'b'*64,'c'*64
+        old = dict(date=self.day,post=post,menu='밥 · 국 · 김치',dinner='국수',
+                   slide=2,dinner_slide=3,menu_sha256=a,dinner_sha256=b)
+        review = dict(old,menu='검수밥',dinner='검수국수')
+        def merge(fresh, first, last, checked=review):
+            return prepare.merge(key,self.day,fresh,old,checked,{post:{'2':first,'3':last}})
+        self.assertEqual(merge(None,a,b),review)
+        self.assertIsNone(merge(None,c,c))
+        fresh = dict(old,menu='새밥',menu_sha256=c)
+        self.assertEqual(merge(fresh,c,b),dict(fresh,dinner='검수국수'))
+        self.assertEqual(merge(dict(old,menu='밥'),a,b,{})['menu'],'밥')
+        self.assertNotIn('dinner',merge(None,a,c))
+        self.assertEqual(merge(None,None,None,{}),old)
+        self.assertIsNone(prepare.merge(key,self.day,None,None,review))
+        legacy = {k:v for k,v in old.items() if not k.endswith('sha256')}
+        self.assertEqual(prepare.merge(key,self.day,None,legacy,review),legacy)
+        self.assertIsNone(prepare.merge(key,self.day,None,legacy,{}, {post:{'2':c}}))
+        with self.assertRaises(ValueError):
+            merge(dict(old,menu_sha256='bad'),a,b)
+        cancelled = dict(date=self.day,post=post,closed=['menu'])
+        self.assertNotIn('검수밥',str(merge(cancelled,a,b)))
+
+    def test_review_when_only_the_board_is_identified(self):
+        key = '_Bxebxon'
+        post = 'https://pf.kakao.com/_Bxebxon/7'
+        review = dict(post=post,slide=2,menu='검수밥',menu_sha256='a'*64)
+        reports = [dict(date=day,key=k,state='missing',errors=[])
+                   for day in (self.day,self.next) for k in KEYS]
+        casa = next(r for r in reports if r['key']==key)
+        casa.update(albums={post:{'2':'a'*64}},state='error',errors=[dict(reason='unreadable')])
+        doc,_ = prepare.build(self.day,self.empty,self.empty,{self.day:{key:review}},
+                              dict(date=self.day),reports)
+        self.assertEqual(doc['list'][KEYS.index(key)],dict(review,date=self.day))
+
     def test_no_stale_report_or_bad_review(self):
         with self.assertRaises(ValueError):
             prepare.build(self.day,self.empty,self.empty,{},{},[])
@@ -128,6 +165,31 @@ class Publication(unittest.TestCase):
             prepare.main(True)
 
 class Schedule(unittest.TestCase):
+    def test_backup_slot_expiry_and_duplicate(self):
+        from ops import dispatch_menu
+        from ops.collection_window import permit
+        day = dt.datetime(2026,12,22,7,30,tzinfo=collect.KST)
+        for now in (day,day.replace(hour=8),day.replace(hour=16),day.replace(hour=17)):
+            self.assertTrue(permit(now,'','workflow_dispatch',now.isoformat()))
+            self.assertFalse(permit(now+dt.timedelta(days=1),'','workflow_dispatch',now.isoformat()))
+        with patch.object(dispatch_menu,'request') as request:
+            response = request.return_value.__enter__.return_value
+            response.read.return_value = b'{"workflow_runs":[{"status":"queued"}]}'
+            self.assertEqual(dispatch_menu.run(day,'test'),'Collection pending')
+            self.assertEqual(request.call_count,1)
+
+    def test_retry_budget(self):
+        with patch('collect.requests.get') as get, patch('collect.time.sleep'), patch.dict('os.environ',RETRY_BEFORE='2000-01-01T00:00:00+09:00'):
+            get.side_effect = collect.requests.ConnectionError()
+            with self.assertRaises(collect.requests.ConnectionError):
+                collect.get('https://example.invalid/late')
+            self.assertEqual(get.call_count,1)
+        with patch('collect.requests.get') as get, patch('collect.time.sleep'):
+            get.side_effect = collect.requests.HTTPError()
+            with self.assertRaises(collect.requests.HTTPError):
+                collect.get('https://example.invalid/bad')
+            self.assertEqual(get.call_count,1)
+
     def test_kst_windows_and_delayed_runs(self):
         from ops.collection_window import allowed
         from pathlib import Path

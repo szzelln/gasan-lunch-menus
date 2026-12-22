@@ -23,7 +23,7 @@ public class Feed {
  public string dinner,column;
  public string[] closed;
  public int slide;
- public string date,menu,name,post,photo,reason;
+ public string date,menu,name,post,photo,reason,state,sha256;
  public static string Guro(string n){return "https://xn--2e0bl1s.kr/cafeteria/"+Uri.EscapeDataString(n);}
  public static string Parse(string html,DateTime now){
   var s=Regex.Replace(html,@"(?is)<(script|style)\b[^>]*>.*?</\1>"," ");
@@ -391,6 +391,19 @@ class Lunch:Window {
    }
   }
  }
+ static string MenuStatus(Feed feed){
+  if(feed==null)return "오늘 메뉴 미확인";
+  switch(feed.state){
+   case "posted":return "오늘 게시물 확인 · 원문에서 메뉴를 확인해 주세요";
+   case "connection":return "메뉴 사진 연결 실패";
+   case "unreadable":return "오늘 점심 메뉴판 판독 불가";
+   case "missing":return "오늘 점심 게시물 미확인";
+   default:return feed.reason??"오늘 메뉴 미확인";
+  }
+ }
+ public class StatusCase {public bool post,failed,table;public string expected;}
+ public class DateCase {public string day,header;public bool expected;}
+ public class CasaCases {public StatusCase[] states;public Feed[] boards;public DateCase[] dates;}
  async void Refresh(bool manual=false){
   if(busy)return;busy=true;var start=Now;lastCheck=start;time.Text="오늘 메뉴 확인 중…";
   var stamp=Day;var now=start;bool canReadSources=Slot(start)>=0;
@@ -430,7 +443,13 @@ class Lunch:Window {
     if(f!=null && f.date==stamp && ((channel!=""&&f.photo!=null)||(!string.IsNullOrWhiteSpace(f.menu) && f.menu.Length<=1000))){
      x.menu=f.menu;x.day=stamp;x.manual=false;x.photo=channel==""?null:f.photo;x.post=channel==""?null:f.post;x.status=null;
      if(!string.IsNullOrWhiteSpace(f.name)&&f.name.Length<=30)x.name=f.name;
-    }else x.status=f==null?"오늘 메뉴 미확인":f.reason??"오늘 메뉴 미확인";
+    }else{
+     x.status=MenuStatus(f);
+     if(channel==Kakao.Casa&&!HasMeal(x.menu)){
+      x.day=stamp;
+      x.post=f==null?null:f.post;
+     }
+    }
    }catch(NotSupportedException){x.status="한국어 OCR 설치 필요";}catch(WebException){x.status="채널 연결 실패";}catch{x.status="메뉴 형식 확인 필요";}
   }));
   busy=false;time.Text=schedule+"    |    "+Now.ToString("HH:mm")+" 조회";Save();Draw();
@@ -643,11 +662,20 @@ class Lunch:Window {
   }
   if(args.Length==1&&args[0]=="casacheck"){
    try{
-    var fixtures=json.Deserialize<Feed[]>(File.ReadAllText("work/casa-fixtures.json"));
+    var cases=File.Exists("casa_cases.json")?json.Deserialize<CasaCases>(File.ReadAllText("casa_cases.json")):null;
+    if(cases!=null)foreach(var c in cases.states)
+     if(Kakao.MissingState(c.post,c.failed,c.table)!=c.expected)return 87;
+    if(cases!=null)foreach(var c in cases.dates){
+     var date=DateTime.ParseExact(c.day,"yyyy-MM-dd",CultureInfo.InvariantCulture);
+     if(Kakao.CasaCaption(Kakao.CasaHeader(c.header),date)!=c.expected)return 89;
+    }
+    var fixtures=cases!=null?cases.boards:json.Deserialize<Feed[]>(File.ReadAllText("work/casa-fixtures.json"));
     if(fixtures==null||fixtures.Length==0)return 81;
     foreach(var row in fixtures){
      var d=DateTime.ParseExact(row.date,"yyyy-MM-dd",CultureInfo.InvariantCulture);
      var data=File.ReadAllBytes("work/"+row.date+".jpg");
+     if(cases!=null)using(var sha=System.Security.Cryptography.SHA256.Create())
+      if(BitConverter.ToString(sha.ComputeHash(data)).Replace("-","").ToLowerInvariant()!=row.sha256)return 88;
      string reason;
      bool datedLunch;
      string text=Kakao.ReadCasa(data,d,d.ToString("M월 d일"),out reason,out datedLunch);

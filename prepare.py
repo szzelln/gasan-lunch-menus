@@ -25,6 +25,7 @@ def version_download(site):
     page.write_text(html.replace(old, new), encoding="utf8")
 
 MEALS = ('menu', 'dinner')
+CASA = '_Bxebxon'
 feed = os.getenv('MENU_FEED_URL', 'https://lunch-menus-27257.web.app/today.json')
 
 def valid_source(row, key, day):
@@ -46,9 +47,42 @@ def photo(row, key, meal):
 def same_photo(row, base, key, meal, slide):
     if row.get('post') != base['post'] or photo(row,key,meal) != slide:
         return False
+    if key == CASA:
+        return row.get(meal+'_sha256') == base.get(meal+'_sha256')
     return key != YOON or all(row.get(k)==base.get(k) for k in ('column','image_sha256'))
 
-def merge(key, day, fresh, old, checked):
+def casa_source(day, fresh, old, review, albums):
+    """Bind unreadable cells to actual photos, never just an album position."""
+    source = fresh or (review if review.get('post') in albums else old) or review
+    if not source or 'post' not in source:
+        return None
+    observed = albums.get(source['post'])
+    if observed is None:
+        return fresh or old
+    base = dict(fresh or {}, date=day, post=source['post'])
+    for meal in MEALS:
+        if base.get(meal) or meal in base.get('closed',[]):
+            continue
+        name = 'slide' if meal == 'menu' else 'dinner_slide'
+        digest = meal+'_sha256'
+        for candidate in (review,old):
+            if not candidate or candidate.get('post') != source['post'] or not candidate.get(meal):
+                continue
+            index = candidate.get(name)
+            if not index or str(index) not in observed:
+                continue
+            actual = observed[str(index)]
+            if actual and actual == candidate.get(digest):
+                base[name],base[digest] = index,actual
+                break
+            if actual is None and candidate is old:
+                base[name],base[meal] = index,old[meal]
+                if digest in old:
+                    base[digest] = old[digest]
+                break
+    return base
+
+def merge(key, day, fresh, old, checked, albums=None):
     if not valid_source(old, key, day):
         old = None
     if not valid_source(fresh, key, day):
@@ -60,13 +94,17 @@ def merge(key, day, fresh, old, checked):
             field in checked and checked[field] != '' and not clean(checked[field],key)
             for field in MEALS)):
         raise ValueError('Invalid review for '+key)
-    base = fresh or old or (review if checked and key not in ('donto',YOON) else None)
+    if key == CASA:
+        base = casa_source(day,fresh,old,review,albums or {})
+    else:
+        base = fresh or old or (review if checked and key not in ('donto',YOON) else None)
     if not base:
         return None
     # A separate cancellation notice can withdraw dinner without changing
     # the lunch source. Keep that source and never copy food onto the notice.
     closed = set(base.get('closed', []))
-    if closed and old and not any(base.get(field) for field in MEALS):
+    if closed and old and not any(base.get(field) for field in MEALS) and (
+            key != CASA or base['post'] != old['post'] or not albums):
         base = old
         closed.update(old.get('closed', []))
     if old and old['post'] == base['post']:
@@ -83,7 +121,7 @@ def merge(key, day, fresh, old, checked):
         slide = photo(base,key,meal)
         # A lost column can be recovered only if the other column confirms
         # the same photo that previously contained both meals.
-        if key == '_Bxebxon' and slide is None and not base.get(meal) and old and old['post'] == base['post']:
+        if key == CASA and not albums and slide is None and not base.get(meal) and old and old['post'] == base['post']:
             other = photo(base,key,'dinner' if meal == 'menu' else 'menu')
             if other == photo(old,key,meal) == photo(old,key,'dinner' if meal == 'menu' else 'menu'):
                 slide = other
@@ -93,15 +131,21 @@ def merge(key, day, fresh, old, checked):
             if fresh and fresh.get(meal):
                 print('::warning::Conflicting closure', key,day,meal)
             continue
+        digest = base.get(meal+'_sha256')
+        if key == CASA and digest is not None and (not slide or not isinstance(digest,str)
+                                                   or not re.fullmatch('[0-9a-f]{64}',digest)):
+            raise ValueError('Invalid Casa photo identity')
         value = clean(base.get(meal),key)
         if old and same_photo(old,base,key,meal,slide):
             previous = clean(old.get(meal),key)
-            if previous and (not value or len(previous.split(' · ')) > len(value.split(' · '))):
+            if previous and (not value or (key != CASA and len(previous.split(' · ')) > len(value.split(' · ')))):
                 value = previous
-        if meal in checked and same_photo(checked,base,key,meal,slide):
+        if meal in checked and (key != CASA or digest) and same_photo(checked,base,key,meal,slide):
             value = clean(checked[meal],key)
         if value:
             result[meal] = value
+            if key == CASA and digest:
+                result[meal+'_sha256'] = digest
             if slide is not None:
                 result['dinner_slide' if meal == 'dinner' and key != 'donto' else 'slide'] = slide
     if result['menu'] or result.get('dinner') or (closed and old):
@@ -135,20 +179,55 @@ def build(today, rows, ahead, verified, cached, reports):
             print('Rejected menu',key,day)
     if not found and any(rows+ahead):
         raise ValueError('All collected rows failed validation')
-    if errors and not found and (errors == len(expected) or any(
+    confirmed_casa = False
+    for report in reports:
+        if report['key'] != CASA:
+            continue
+        review = verified.get(report['date'],{}).get(CASA,{})
+        if not isinstance(review,dict):
+            raise ValueError('Invalid Casa review')
+        photos = report.get('albums',{}).get(review.get('post'),{})
+        if any(review.get(m) and review.get(m+'_sha256') and
+               photos.get(str(photo(review,CASA,m))) == review[m+'_sha256'] for m in MEALS):
+            confirmed_casa = True
+    if errors and not found and not confirmed_casa and (errors == len(expected) or any(
             e['reason'] in ('unreadable','empty OCR','unverified meal layout','CalledProcessError','TimeoutExpired','UnidentifiedImageError')
             for r in reports for e in r['errors'])):
         raise ValueError('No usable results after collection errors')
     yesterday = (dt.date.fromisoformat(today)-dt.timedelta(days=1)).isoformat()
+    by_source = {(r['date'],r['key']):r for r in reports}
     doc = dict(date=today)
+    status = {}
     for day, field, incoming in targets:
         prior = [None]*len(KEYS)
         if cached['date'] == today:
             prior = slots(cached.get(field, prior))
         elif cached['date'] == yesterday and day == today:
             prior = slots(cached.get('tomorrow',prior))
-        doc[field] = [merge(key,day,new,old,verified.get(day,{}).get(key,{}))
-                      for key,new,old in zip(KEYS,incoming,prior)]
+        doc[field] = []
+        for key,new,old in zip(KEYS,incoming,prior):
+            report = by_source[day,key]
+            merged = merge(key,day,new,old,verified.get(day,{}).get(key,{}),report.get('albums'))
+            doc[field].append(merged)
+            if 'status' in report:
+                states = dict(report['status'])
+                for meal in MEALS:
+                    if merged and merged.get(meal):
+                        states[meal] = 'found'
+                    elif merged and meal in merged.get('closed',[]):
+                        states[meal] = 'closed'
+                post = report.get('dated_post')
+                if post and valid_source(dict(date=day,post=post),key,day):
+                    states['post'] = post
+                status.setdefault(day,{})[key] = states
+    if status:
+        doc['status'] = status
+        if os.getenv('GITHUB_STEP_SUMMARY'):
+            with open(os.environ['GITHUB_STEP_SUMMARY'],'a',encoding='utf8') as summary:
+                print('\nAfter cache and review matching',file=summary)
+                for day,shops in status.items():
+                    for key,state in shops.items():
+                        print(f"- {day} {key} · lunch {state['menu']} · dinner {state['dinner']}",file=summary)
     if not any(doc['list']+doc['tomorrow']):
         return None, 'empty'
     if all(cached.get(k) == v for k,v in doc.items()):

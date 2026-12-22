@@ -7,7 +7,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 internal static partial class Kakao {
- static bool CasaCaption(string caption,DateTime day){
+ internal static bool CasaCaption(string caption,DateTime day){
   string text=Regex.Replace(caption??"",@"\s+","");
   var years=Regex.Matches(text,@"(20\d{2})[년./-]");
   foreach(Match m in years)if(m.Groups[1].Value!=day.Year.ToString())return false;
@@ -46,6 +46,25 @@ internal static partial class Kakao {
   bool wide=w>h*1.45&&w<h*1.75;
   int left=(int)Math.Round(w*(wide?.089:.13264));
   int width=(int)Math.Round(w*(wide?.190:.17917));
+  // Strong vertical rules can move together when the poster shifts in the frame.
+  int scanWidth=(int)(w*.35);
+  int scanHeight=(int)(h*.45);
+  var scan=new byte[scanWidth*scanHeight*3];
+  bgr.CopyPixels(new System.Windows.Int32Rect(0,(int)(h*.4),scanWidth,scanHeight),scan,scanWidth*3,0);
+  var vertical=new int[scanWidth];
+  for(int x=(int)(w*.04);x<scanWidth-3;x++){
+   for(int y=0;y<scanHeight;y++){
+    int i=(y*scanWidth+x)*3+1;
+    if(scan[i]+24<Math.Min(scan[i-9],scan[i+9]))vertical[x]++;
+   }
+  }
+  int first=BestRule(vertical,w,.04,.2);
+  int last=BestRule(vertical,w,.22,.345);
+  if(vertical[first]>scanHeight*.25&&vertical[last]>scanHeight*.25&&
+     last-first>w*.125&&last-first<w*.24){
+   if(Math.Abs(first-left)>w*.004)left=first;
+   if(Math.Abs(last-first-width)>w*.004)width=last-first;
+  }
   int pad=(int)Math.Round(w*.00972);
   var px=new byte[width*h*3];
   bgr.CopyPixels(new System.Windows.Int32Rect(left,0,width,h),px,width*3,0);
@@ -53,7 +72,7 @@ internal static partial class Kakao {
   var edges=new int[h];
   var counts=new int[h];
   int step=Math.Max(1,(int)Math.Round(h*.00185));
-  for(int y=(int)(h*.40);y<h*.86;y++){
+  for(int y=(int)(h*.35);y<h*.86;y++){
    for(int x=pad;x<=width-pad;x++){
     int i=y*width+x,j=i*3;
     ink[i]=Math.Min(px[j],Math.Min(px[j+1],px[j+2]));
@@ -62,7 +81,7 @@ internal static partial class Kakao {
    }
   }
   int top=0,mid=0;
-  for(int y=(int)((wide?.41:.48)*h);y<.54*h;y++){
+  for(int y=(int)(.36*h);y<.60*h;y++){
    if(edges[y]<width*.22)continue;
    int second=BestRule(edges,h,(double)y/h+.012,(double)y/h+.026);
    if(edges[y]+edges[second]>edges[top]+edges[mid]){top=y;mid=second;}
@@ -75,7 +94,9 @@ internal static partial class Kakao {
   if(edges[top]<width*.22||edges[mid]<width*.22||edges[bottom]<width*.18)return null;
   foreach(double y in (wide?new[]{(top+1.0)/h}:new[]{.506,(top+1.1)/h,.513}).Distinct()){
    if(Math.Abs(y*h-top)>.012*h)continue;
-   var lines=wide?CasaLines(pic,.10,y,.268,(mid-1.0)/h,3):CasaLines(pic,.144,y,.303,y+.019,4);
+   double offset=(double)(left-Math.Round(w*(wide?.089:.13264)))/w;
+   var lines=wide?CasaLines(pic,.10+offset,y,.268+offset,(mid-1.0)/h,3)
+                 :CasaLines(pic,.144+offset,y,.303+offset,y+.019,4);
    var header=Regex.Replace(string.Join("",lines),@"\s+","");
    header=CasaHeader(header);
    reason="header "+y.ToString("F3")+" "+header;
@@ -136,9 +157,9 @@ internal static partial class Kakao {
   var agreed=votes.Where(pair=>pair.Value>=2).ToArray();
   return agreed.Length==1?agreed[0].Key:null;
  }
- static string CasaHeader(string header){
+ internal static string CasaHeader(string header){
   // 일 can be the date suffix in 22일. Never collapse it to 2일.
-  return Regex.Replace(header,@"(월\d{1,2})2(?=[월화수목금토])","$1일");
+  return Regex.Replace(header,@"(월\d{2})2(?=[월화수목금토일])","$1일");
  }
  internal static bool CasaSelfTest(){
   var day=new DateTime(2026,12,21);

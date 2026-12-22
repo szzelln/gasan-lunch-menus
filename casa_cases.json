@@ -1,0 +1,111 @@
+{
+  "boards": [
+    {
+      "date": "2026-12-17",
+      "post": "https://pf.kakao.com/_Bxebxon/115632137",
+      "slide": 11,
+      "menu": "흑미밥/백미밥 · 장각백숙 · 삼겹살꽈리고추불고기 · 오징어&브로콜리숙회 · 생선까스&어니언소스 · 생과일 · 스위트콘김치전 · 아삭이고추&쌈장 · 그린샐러드 · 깍두기",
+      "sha256": "53b6e824023e8934ddd5811375eea6cc8aa08bde6342324f5d90e6dafe23b390"
+    },
+    {
+      "date": "2026-12-21",
+      "post": "https://pf.kakao.com/_Bxebxon/115673465",
+      "slide": 1,
+      "menu": "흑미밥/백미밥 · 배추우거지국 · 삼겹살데리야끼구이 · 오븐치즈불닭 · 빵가루새우튀김&칠리S · 그릴소세지구이&머스타드S · (셀프)김치우동 · 오이백목이무침 · 구운파래김&양념장 · 그린샐러드 · 알타리김치",
+      "sha256": "31b76d0503e0ed7dd653319b8b753bcd277297df07790c08ea6974632bc65682"
+    },
+    {
+      "post": "https://pf.kakao.com/_Bxebxon/115691414",
+      "slide": 12,
+      "dinner_slide": 12,
+      "menu": "흑미밥/백미밥 · 김치찌개 · 삼겹보쌈&새우젓 · 수제탕수육 · 꽃맛살스크램블 · 비빔쫄면 · 찹쌀모찌떡 · 모듬묵김치무침 · 말랭이무침&배추쌈 · 그린샐러드 · 배추열무겉절이",
+      "dinner": "흑미밥/백미밥 · 얼갈이국 · 고추윙봉찜닭 · 훈제오리불고기 · 순살돈까스 · 메추리알조림 · 동지팥죽 · 매콤멸치볶음 · 야채겉절이 · 그린샐러드 · 배추열무겉절이",
+      "date": "2026-12-22",
+      "sha256": "3372c3c6fd3e598f9196337c3dc70fc4b57733a67c4e06ac883ea7e633c242e8"
+    }
+  ],
+  "states": [
+    {
+      "post": false,
+      "failed": false,
+      "table": false,
+      "expected": "missing"
+    },
+    {
+      "post": true,
+      "failed": false,
+      "table": false,
+      "expected": "posted"
+    },
+    {
+      "post": false,
+      "failed": true,
+      "table": false,
+      "expected": "connection"
+    },
+    {
+      "post": true,
+      "failed": true,
+      "table": false,
+      "expected": "connection"
+    },
+    {
+      "post": true,
+      "failed": false,
+      "table": true,
+      "expected": "unreadable"
+    }
+  ],
+  "dates": [
+    {
+      "day": "2026-12-17",
+      "header": "12월172목중식",
+      "expected": true
+    },
+    {
+      "day": "2026-12-22",
+      "header": "12월22일(화)중식",
+      "expected": true
+    },
+    {
+      "day": "2026-12-02",
+      "header": "12월22일(화)중식",
+      "expected": false
+    },
+    {
+      "day": "2026-12-12",
+      "header": "12월12일(토)",
+      "expected": true
+    },
+    {
+      "day": "2026-12-22",
+      "header": "12월22일(월)",
+      "expected": false
+    },
+    {
+      "day": "2026-12-22",
+      "header": "12월22일/12월23일",
+      "expected": false
+    },
+    {
+      "day": "2026-12-31",
+      "header": "2026.12.31(목)",
+      "expected": true
+    },
+    {
+      "day": "2027-01-01",
+      "header": "2026년1월1일",
+      "expected": false
+    },
+    {
+      "day": "2027-01-01",
+      "header": "1월1일(금)",
+      "expected": true
+    },
+    {
+      "day": "2026-12-02",
+      "header": "12월2일(수)",
+      "expected": true
+    }
+  ]
+}
