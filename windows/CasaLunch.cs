@@ -18,6 +18,11 @@ internal static partial class Kakao {
  }
 
  internal static string ReadCasa(byte[] data,DateTime day,string caption,out string reason){
+  bool datedLunch;
+  return ReadCasa(data,day,caption,out reason,out datedLunch);
+ }
+ internal static string ReadCasa(byte[] data,DateTime day,string caption,out string reason,out bool datedLunch){
+  datedLunch=false;
   reason="caption mismatch";
   if(!CasaCaption(caption,day))return null;
   reason="invalid photo";
@@ -28,11 +33,12 @@ internal static partial class Kakao {
     pic.BeginInit();pic.CacheOption=BitmapCacheOption.OnLoad;pic.StreamSource=stream;pic.EndInit();
    }
   }catch(NotSupportedException){return null;}catch(FileFormatException){return null;}catch(IOException){return null;}
-  return CasaLunch(pic,day,out reason);
+  return CasaLunch(pic,day,out reason,out datedLunch);
  }
 
  // Only the left panel is lunch. Locate its horizontal rules before reading text.
- static string CasaLunch(BitmapImage pic,DateTime day,out string reason){
+ static string CasaLunch(BitmapImage pic,DateTime day,out string reason,out bool datedLunch){
+  datedLunch=false;
   int w=pic.PixelWidth,h=pic.PixelHeight;
   reason="unsupported dimensions";
   if(w<500||h<400||w>4000||h>4000)return null;
@@ -62,7 +68,6 @@ internal static partial class Kakao {
   int bottom=BestRule(edges,h,(double)mid/h+.24,(double)mid/h+.29);
   reason="lunch table not located";
   if(edges[top]<width*.22||edges[mid]<width*.22||edges[bottom]<width*.18)return null;
-  bool matched=false;
   foreach(double y in new[]{.506,(top+1.1)/h,.513}.Distinct()){
    if(Math.Abs(y*h-top)>.012*h)continue;
    var header=Regex.Replace(string.Join("",CasaLines(pic,.144,y,.303,y+.019,4)),@"\s+","");
@@ -71,9 +76,9 @@ internal static partial class Kakao {
    if(Regex.IsMatch(header,"석식|저녁|샐러드"))return null;
    if(!Regex.IsMatch(header,@"\d{1,2}월\d{1,2}일"))continue;
    if(!CasaCaption(header,day))return null;
-   if(Regex.IsMatch(header,"(?:중|죠)식")){matched=true;break;}
+   if(Regex.IsMatch(header,"(?:중|죠)식")){datedLunch=true;break;}
   }
-  if(!matched)return null;
+  if(!datedLunch)return null;
   // Separate rows at low-ink gaps and exclude the footer rule and extras below it.
   var foods=new List<string>();
   int start=-1;

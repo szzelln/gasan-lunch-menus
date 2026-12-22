@@ -649,7 +649,11 @@ class Lunch:Window {
      var d=DateTime.ParseExact(row.date,"yyyy-MM-dd",CultureInfo.InvariantCulture);
      var data=File.ReadAllBytes("work/"+row.date+".jpg");
      string reason;
-     string text=Kakao.ReadCasa(data,d,d.ToString("M월 d일"),out reason);
+     bool datedLunch;
+     string text=Kakao.ReadCasa(data,d,d.ToString("M월 d일"),out reason,out datedLunch);
+     if(!datedLunch)return 85;
+     Kakao.ReadCasa(data,d.AddDays(1),"",out reason,out datedLunch);
+     if(datedLunch)return 86;
      File.AppendAllText("work/casa-log.txt",row.post+" slide "+row.slide+" "+reason+"\n"+text+"\n");
      if(!HasMeal(row.menu)||text!=row.menu)return 82;
      if(Kakao.NearbyText(data,true,d.AddDays(1),"")!=null||Kakao.NearbyText(data,true,d.AddDays(-1),"")!=null)return 83;

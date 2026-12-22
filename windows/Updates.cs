@@ -8,8 +8,8 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Web.Script.Serialization;
-[assembly: AssemblyVersion("1.5.11.0")]
-[assembly: AssemblyFileVersion("1.5.11.0")]
+[assembly: AssemblyVersion("1.5.12.0")]
+[assembly: AssemblyFileVersion("1.5.12.0")]
 [assembly: AssemblyProduct("직딩급식표")]
 static class Updates {
  const string Site="https://lunch-menus-27257.web.app/";

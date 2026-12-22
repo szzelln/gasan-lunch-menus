@@ -179,7 +179,8 @@ internal static partial class Kakao {
   if(pic.PixelWidth<500)return "";
   if(day.HasValue){
    string reason;
-   return CasaLunch(pic,day.Value,out reason)??"";
+   bool datedLunch;
+   return CasaLunch(pic,day.Value,out reason,out datedLunch)??"";
   }
   return string.Join("|",CasaLines(pic,.137,.533,.316,.788,scale));
  }
@@ -264,6 +265,7 @@ internal static partial class Kakao {
   if(posts==null||posts.items==null)throw new InvalidDataException();
   if(channel=="_aKxdLs")return YoonPosts(posts.items,today);
   DateTime latest=DateTime.MinValue;int tried=0;
+  bool casaLunchFound=false;
   foreach(var p in posts.items.Where(p=>p.status=="published"&&!p.is_private&&!p.unlisted).OrderByDescending(p=>p.published_at)){
    var day=new DateTime(1970,1,1).AddMilliseconds(p.published_at).AddHours(9).Date;
    if(day>today.Date)continue;
@@ -285,7 +287,12 @@ internal static partial class Kakao {
       var data=Get(pic.url,8000000);
       int slide=Array.IndexOf(p.media,pic)+1;
       string reason=null;
-      var text=casa?ReadCasa(data,today,caption,out reason):NearbyText(data,false,today,caption);
+      string text;
+      if(casa){
+       bool datedLunch;
+       text=ReadCasa(data,today,caption,out reason,out datedLunch);
+       casaLunchFound|=datedLunch;
+      }else text=NearbyText(data,false,today,caption);
       if(casa&&diagnostic!=null)diagnostic("Casa "+p.id+" slide "+slide+" "+reason);
       if(text!=null)return new Feed{date=today.ToString("yyyy-MM-dd"),menu=text,slide=slide,post="https://pf.kakao.com/"+channel+"/"+p.id};
      }catch(Exception e){
@@ -304,6 +311,8 @@ internal static partial class Kakao {
     return new Feed{date=today.ToString("yyyy-MM-dd"),photo=photo,post=link};
    }
   }
+  if(channel==Casa)
+   return new Feed{reason=casaLunchFound?"오늘 점심 메뉴판 판독 불가":"오늘 점심 게시물 미확인"};
   return new Feed{reason=tried>0?"사진에서 오늘 점심 확인 불가":latest==DateTime.MinValue?"공개 소식 없음":"오늘 공개 식단 미확인 · 최근 "+latest.ToString("MM.dd")};
  }
 }
