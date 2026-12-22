@@ -88,6 +88,16 @@ jobs:
           python -c "import datetime as d,json; today=d.datetime.now(d.timezone(d.timedelta(hours=9))).date(); assert json.load(open('site/today.json'))['date']==str(today), 'Expired feed'"
           firebase deploy --only hosting --project lunch-menus-27257 --non-interactive
           for file in today.json release.json JikdingGeupsikpyo-Windows.zip GasanLunch-Windows.zip; do
-            curl -fsS --retry 3 "https://lunch-menus-27257.web.app/$file?check=$GITHUB_RUN_ID" -o downloaded
-            cmp "site/$file" downloaded
+            matched=false
+            for attempt in 1 2 3 4 5; do
+              if curl -fsS --max-time 10 -H 'Cache-Control: no-cache'                 "https://lunch-menus-27257.web.app/$file?check=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$attempt" -o downloaded                 && cmp -s "site/$file" downloaded; then
+                matched=true
+                break
+              fi
+              if [ "$attempt" != 5 ]; then sleep 3; fi
+            done
+            if [ "$matched" != true ]; then
+              echo "::error::Public file differs from the deployment artifact after retries: $file"
+              exit 1
+            fi
           done

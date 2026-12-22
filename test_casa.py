@@ -23,6 +23,29 @@ class CasaAlbum(unittest.TestCase):
             self.assertEqual(len(panel[2]),8)
         self.assertIsNone(collect.casa_table.locate(Image.new('RGB',(800,600)),False))
 
+    def test_verified_photo_shortcut_requires_matching_identity(self):
+        import hashlib
+        import io
+        board = io.BytesIO()
+        collect.Image.new('RGB',(800,600)).save(board,'PNG')
+        raw = board.getvalue()
+        digest = hashlib.sha256(raw).hexdigest()
+        photo = dict(type='image',url='https://a.kakaocdn.net/board')
+        day = datetime.date(2026,12,22)
+        post = 'https://pf.kakao.com/_Bxebxon/123'
+        review = dict(date=str(day),post=post,menu='국밥',dinner='국수',slide=2,
+                      dinner_slide=2,menu_sha256=digest,dinner_sha256=digest)
+        with patch.object(collect,'get') as fetch, patch.object(collect,'casa_panel',return_value=None) as panel:
+            fetch.return_value.content = raw
+            row = collect.casa_menu([photo,photo],post,day,review=review)
+            self.assertEqual(row,review)
+            panel.assert_not_called()
+            self.assertEqual(fetch.call_count,1)
+            for change in (dict(post=post+'4'),dict(date='2026-12-21'),
+                           dict(menu_sha256='a'*64),dict(slide=3)):
+                row = collect.casa_menu([photo,photo],post,day,review=dict(review,**change))
+                self.assertFalse(row and row.get('menu'))
+
     def test_shared_states(self):
         cases = json.loads(Path(__file__).with_name('casa_cases.json').read_text(encoding='utf8'))
         for case in cases['dates']:

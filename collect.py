@@ -219,6 +219,8 @@ def meal_state(report, row, field):
     if row and field in row.get('closed', []):
         return 'closed'
     if row and row.get(field):
+        if any(e['stage']=='reviewed' and e['meal']==field for e in report['events']):
+            return 'reviewed'
         return 'found'
     stages = {e['stage'] for e in report['events'] if e['meal'] in (field, 'both')}
     return missing_state('post' in stages, 'connection' in stages, 'dated' in stages)
@@ -255,10 +257,12 @@ def casa_panel(im, meal, day):
     return None
 
 
-def casa_menu(media, post, day, caption=''):
+def casa_menu(media, post, day, caption='', review=None):
     if not casa_table.date_matches(caption, day, optional=True):
         return None
     result = item('',post,day)
+    if not review or review.get('post') != post or review.get('date',day.isoformat()) != day.isoformat():
+        review = {}
     report = _report.get()
     photos = {}
     if report is not None:
@@ -283,6 +287,13 @@ def casa_menu(media, post, day, caption=''):
         for field in ('dinner','menu'):
             if field in closed or result.get(field):
                 continue
+            slide_key = 'slide' if field == 'menu' else 'dinner_slide'
+            if (review.get(field) and review.get(slide_key) == slide
+                    and review.get(field+'_sha256') == digest):
+                evidence('reviewed',field,slide)
+                result[field],result[slide_key] = review[field],slide
+                result[field+'_sha256'] = digest
+                continue
             try:
                 panel = casa_panel(im,field,day)
                 if not panel:
@@ -303,7 +314,7 @@ def casa_menu(media, post, day, caption=''):
                     continue
                 result[field+'_sha256'] = digest
                 result[field] = ' · '.join(foods)
-                result['slide' if field=='menu' else 'dinner_slide'] = slide
+                result[slide_key] = slide
                 evidence('read',field,slide)
             except (OSError,ValueError,subprocess.SubprocessError) as error:
                 issue(type(error).__name__,field,slide)
@@ -417,7 +428,7 @@ def yoon_menu(posts, day):
     print('Yoon no matching lunch',day,scanned,photos,'post limit' if len(public)>8 and scanned==8 else '')
     return None
 
-def kakao(i,day):
+def kakao(i,day,review=None):
     k=KEYS[i]
     posts=get('https://pf.kakao.com/rocket-web/web/profiles/'+k+'/posts').json()['items']
     if k==YOON:
@@ -444,7 +455,13 @@ def kakao(i,day):
         if i == 3:
             if re.search(r'\d{1,2}\s*월\s*\d{1,2}\s*일', caption) and not dated(caption, day):
                 continue
-            row = casa_menu(media, post, day, caption)
+            row = casa_menu(media, post, day, caption, review)
+            if closed and row:
+                for field in closed:
+                    row.pop(field,None)
+                    row.pop(field+'_sha256',None)
+                    row.pop('slide' if field=='menu' else 'dinner_slide',None)
+                row.setdefault('menu','')
             if row or closed:
                 row=row or item("",post,day)
                 if closed:row['closed']=sorted(set(row.get('closed',[])).union(closed))
@@ -497,12 +514,12 @@ def kakao(i,day):
             return row
         issue('unreadable','menu')
 
-def collect(i,day):
+def collect(i,day,review=None):
     report=dict(key=KEYS[i],date=day.isoformat(),errors=[],events=[],requests=0,ocr=0)
     started=time.monotonic()
     token=_report.set(report)
     try:
-        row=kakao(i,day) if i else donto(day)
+        row=kakao(i,day,review) if i else donto(day)
     except Exception as exc:
         if isinstance(exc, (requests.RequestException, TimeoutError)):
             evidence('connection')
@@ -523,10 +540,13 @@ def collect(i,day):
 if __name__=='__main__':
     if os.environ.get('COLLECTION_DAY',str(TODAY)) != str(TODAY):
         raise ValueError('Expired collection day')
+    verified=json.loads(Path('verified.json').read_text(encoding='utf8'))
     reports=[]
     with concurrent.futures.ThreadPoolExecutor(len(KEYS)) as pool:
         for filename,day in [('menus',TODAY),('tomorrow',TODAY+dt.timedelta(days=1))]:
-            rows,details=zip(*pool.map(collect,range(len(KEYS)),[day]*len(KEYS)))
+            reviews=verified.get(day.isoformat(),{})
+            rows,details=zip(*pool.map(collect,range(len(KEYS)),[day]*len(KEYS),
+                                        [reviews.get(key) for key in KEYS]))
             reports.extend(details)
             Path(filename+'.json').write_text(json.dumps(rows,ensure_ascii=False),encoding='utf8')
     Path('collection.json').write_text(json.dumps(reports),encoding='utf8')
