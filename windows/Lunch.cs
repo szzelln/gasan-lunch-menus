@@ -153,15 +153,15 @@ class Lunch:Window {
   b.ToolTip=link.EndsWith("/-/-/walk")?"회사 출발 · 네이버 지도에서 목적지 입력":"네이버 지도 도보 길찾기\n에이스하이엔드타워3차 → "+Uri.UnescapeDataString(link.Split('/')[6].Split(',')[2]);
   System.Windows.Automation.AutomationProperties.SetName(b,shop.name+" 네이버 지도 길찾기");return b;
  }
- const string schedule="09:00–13:00 (30분) · 16:30 · 17:30";
+ const string schedule="07:30–13:00 (30분) · 16:30 · 17:30";
  Button dinnerTab;
  TextBlock mealHeading;
  bool evening;
  static bool Excluded(Shop x){return x.name=="더소울푸드"||Kakao.Channel(x.url)=="_NHxgEn"||Kakao.Channel(x.feed)=="_NHxgEn"||x.url==Feed.Guro("더소울푸드");}
  static int Slot(DateTime now){
   int m=now.Hour*60+now.Minute;
-  if(m>=990&&m<1141)return m<1050?9:10;
-  return m<540||m>780?-1:(m-540)/30;
+  if(m>=990&&m<1141)return m<1050?12:13;
+  return m<450||m>780?-1:(m-450)/30;
  }
  DateTime lastCheck=DateTime.MinValue;
  static bool ShouldRefresh(DateTime now,DateTime last){
@@ -270,7 +270,7 @@ class Lunch:Window {
   releaseButton=B(Updates.Label,()=>CheckRelease(true));
   releaseButton.ToolTip="앱 업데이트 확인";
   mealHeading=T("",12,mint,true);
-  var top=Row(mealHeading,releaseButton,B("↻",Refresh),B("─",()=>WindowState=WindowState.Minimized,gray),B("✕",Close,gray));
+  var top=Row(mealHeading,releaseButton,B("↻",()=>Refresh(true)),B("─",()=>WindowState=WindowState.Minimized,gray),B("✕",Close,gray));
   top.MouseLeftButtonDown+=(o,e)=>DragMove();header.Children.Add(top);
   date=T("",13,white,true);var heading=T("오늘의 급식표",26,white,true);heading.FontFamily=new FontFamily("HY견고딕, Malgun Gothic");var title=Row(heading,new Border{Child=date,Background=C("FFE5A1"),CornerRadius=new CornerRadius(10),Padding=new Thickness(8,3,8,3),VerticalAlignment=VerticalAlignment.Center});var tray=Tray();DockPanel.SetDock(tray,Dock.Left);title.Children.Insert(0,tray);title.MouseLeftButtonDown+=(o,e)=>DragMove();header.Children.Add(title);
   title.SizeChanged+=(o,e)=>{
@@ -391,7 +391,7 @@ class Lunch:Window {
    }
   }
  }
- async void Refresh(){
+ async void Refresh(bool manual=false){
   if(busy)return;busy=true;var start=Now;lastCheck=start;time.Text="오늘 메뉴 확인 중…";
   var stamp=Day;var now=start;bool canReadSources=Slot(start)>=0;
   DailyList shared=null;
@@ -418,7 +418,7 @@ class Lunch:Window {
    donto.status="오늘 메뉴 미확인";
   await Task.WhenAll(shops.Where(a=>!Excluded(a)).ToArray().Select(async x=>{
    if(ApplyDaily(x,shared,stamp))return;
-   if(!canReadSources||Donto(x))return;
+   if(Donto(x)||(!canReadSources&&(!manual||x.feed==null||Kakao.Channel(x.feed)=="")))return;
    if(x.day==stamp&&HasMeal(x.menu)&&shared!=null&&FindMenu(x,shared.list,stamp,true)!=null)return;
    if(x.feed==null || (x.day==stamp && x.manual))return;
    if(Kakao.Channel(x.feed)==Kakao.Casa&&x.day==stamp&&HasMeal(x.menu))return;
@@ -699,9 +699,10 @@ class Lunch:Window {
    var monday=new DateTime(2026,12,21);
    if(!Kakao.YoonWindow(monday.AddDays(-3),monday)||!Kakao.YoonWindow(monday.AddDays(-7),monday)||
       Kakao.YoonWindow(monday.AddDays(-8),monday)||Kakao.YoonWindow(monday.AddDays(1),monday))return 35;
+   if(Kakao.CorrectYoon("전주공나물해장국&수란 · 에물완자전 · 통하몬드일지볶음")!="전주콩나물해장국&수란 · 해물완자전 · 통아몬드멸치볶음")return 38;
    if(Kakao.CorrectYoon("소고기쏼국수 · 지코바지코! · 잡재말의억묵볶음 · 감자재볶음")!="소고기쌀국수 · 지코바치킨 · 잡채말이어묵볶음 · 감자채볶음")return 36;
    if(Kakao.CorrectYoon("중화미빔밥 · 계란후락의 · 짜샤이무짐/김지 · 탕수육/소스")!="중화비빔밥 · 계란후라이 · 짜샤이무침 · 김치 · 탕수육/소스")return 28;
-   var d=new DateTime(2026,12,15);if(Slot(d.AddMinutes(479))!=-1||Slot(d.AddHours(8))!=-1||Slot(d.AddHours(9))!=0||Slot(d.AddHours(13))!=8||Slot(d.AddMinutes(990))!=9||Slot(d.AddMinutes(1050))!=10||Slot(d.AddMinutes(1141))!=-1||Slot(d.AddMinutes(781))!=-1)return 21;string s="수집일시 : 12월15일(화) 10:37 <img alt='메뉴 사진'>국/밥 8,000 원";
+   var d=new DateTime(2026,12,15);if(Slot(d.AddMinutes(449))!=-1||Slot(d.AddMinutes(450))!=0||Slot(d.AddHours(8))!=1||Slot(d.AddHours(9))!=3||Slot(d.AddHours(13))!=11||Slot(d.AddMinutes(990))!=12||Slot(d.AddMinutes(1050))!=13||Slot(d.AddMinutes(1141))!=-1||Slot(d.AddMinutes(781))!=-1)return 21;string s="수집일시 : 12월15일(화) 10:37 <img alt='메뉴 사진'>국/밥 8,000 원";
    if(Feed.Parse(s,d)==null||Feed.Parse(s,d.AddDays(1))!=null||Feed.Parse(s+"샘플",d)!=null||Valid("file:///C:/x"))return 2;
    folder=Path.GetFullPath("work/test");file=Path.Combine(folder,Guid.NewGuid()+".json");
    localFile=Path.GetFullPath("outputs/donto.json");var ui=new Lunch();ui.shops.Add(New("더소울푸드","기존 항목",Kakao.S));ui.Draw();if(ui.cards.Children.Count!=4)return 22;

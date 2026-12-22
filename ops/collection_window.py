@@ -10,6 +10,8 @@ def allowed(now, schedule, event):
     clock = now.astimezone(ZoneInfo("Asia/Seoul")).strftime("%H%M")
     if schedule == "30 7,8 * * *":
         return "1630" <= clock <= "1900"
+    if schedule == "30 22,23 * * *":
+        return "0730" <= clock <= "1300"
     return "0900" <= clock <= "1300"
 
 

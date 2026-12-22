@@ -135,6 +135,11 @@ class Schedule(unittest.TestCase):
         self.assertIn("- cron: '30 7,8 * * *'",workflow)
         self.assertIn("if: steps.prepare.outputs.publish == 'true'",workflow)
         self.assertIn("if: needs.collect.outputs.publish == 'true'",workflow)
+        early = "30 22,23 * * *"
+        self.assertIn(f"- cron: '{early}'",workflow)
+        for hour,minute,expected in [(7,29,False),(7,30,True),(8,30,True),(13,1,False)]:
+            now = dt.datetime(2026,12,22,hour,minute,tzinfo=collect.KST)
+            self.assertEqual(allowed(now.astimezone(dt.timezone.utc),early,"schedule"),expected)
         for kind,hour,minute,expected in [('morning',9,0,True),('morning',13,1,False),
                  ('morning',16,35,False),('evening',16,29,False),('evening',16,30,True),
                  ('evening',17,30,True),('evening',18,50,True),('evening',19,1,False),

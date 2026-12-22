@@ -119,6 +119,8 @@ internal static partial class Kakao {
  // Normalize recurring Korean OCR errors on the two-column lunch form.
  public static string CorrectYoon(string text){
   if(string.IsNullOrEmpty(text))return text;
+  text=text.Replace("전주공나물해장국","전주콩나물해장국").Replace("에물완자전","해물완자전")
+   .Replace("통하몬드일지볶음","통아몬드멸치볶음");
   text=text.Replace("소고기쏼국수","소고기쌀국수").Replace("지코바지킨","지코바치킨")
    .Replace("지코바지코!","지코바치킨").Replace("잡재말의억묵볶음","잡채말이어묵볶음")
    .Replace("감자재볶음","감자채볶음").Replace("비빔야재소면","비빔야채소면");
