@@ -205,19 +205,28 @@ def casa_menu(media, post, day, caption=''):
             continue
         try:
             im = Image.open(io.BytesIO(get(url).content)).convert('RGB')
-            for meal, left, right in [('석식', .395, .562), ('중식', .143, .313)]:
+            wide = isinstance(im, Image.Image) and 1.45 < im.width / im.height < 1.75
+            if wide:
+                panels = [('석식', .373, .547), ('중식', .095, .273)]
+                label_y, header_y, body_y = (.300, .381), (.446, .466), (.469, .798)
+            else:
+                panels = [('석식', .395, .562), ('중식', .143, .313)]
+                label_y, header_y, body_y = (.396, .458), (.503, .534), (.533, .798)
+            for meal, left, right in panels:
                 field = 'menu' if meal == '중식' else 'dinner'
                 if field in closed or (meal == '중식' and selected) or (meal == '석식' and dinner):
                     continue
-                label = ocr(im, (left+.025, .396, right-.022, .458), 3, 7)
-                header = ocr(im, (left+.022, .503, right-.025, .534), 5, 7)
+                label = ocr(im, (left+.025, label_y[0], right-.022, label_y[1]), 3, 7)
+                header = ocr(im, (left+.022, header_y[0], right-.025, header_y[1]), 5, 7)
                 label = re.sub(r'\s+', '', label + header)
                 labels.append(label)
-                header = re.sub(r'(월\s*\d{1,2})2(?=\s*[월화수목금토일])', r'\1일', header)
+                header = re.sub(r'(월\s*\d{1,2})2(?=\s*[월화수목금토])', r'\1일', header)
                 has_date = re.search(r'\d{1,2}\s*[월/.]\s*\d{1,2}', header)
                 paired = meal == '중식' and dinner is not None and dinner[1] == slide
                 if (meal not in label and not (meal == '중식' and '죠식' in label)
                         and not paired):
+                    continue
+                if wide and (not has_date or re.search('석식|저녁' if meal == '중식' else '중식|점심', header)):
                     continue
                 if has_date:
                     if not dated(header, day):
@@ -226,7 +235,7 @@ def casa_menu(media, post, day, caption=''):
                         r'\s+', '', ocr(im, (.34, .212, .7, .317), 2, 7))):
                     continue
                 for scale, mode in [(4, 6), (3, 11)]:
-                    text = ocr(im, (left, .533, right, .798), scale, mode)
+                    text = ocr(im, (left, body_y[0], right, body_y[1]), scale, mode)
                     foods = []
                     if field in closures(text) or re.fullmatch(r'휴무|미제공|미운영', text.strip()):
                         closed.add(field)

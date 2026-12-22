@@ -43,7 +43,9 @@ internal static partial class Kakao {
   reason="unsupported dimensions";
   if(w<500||h<400||w>4000||h>4000)return null;
   var bgr=new FormatConvertedBitmap(pic,PixelFormats.Bgr24,null,0);
-  int left=(int)Math.Round(w*.13264),width=(int)Math.Round(w*.17917);
+  bool wide=w>h*1.45&&w<h*1.75;
+  int left=(int)Math.Round(w*(wide?.089:.13264));
+  int width=(int)Math.Round(w*(wide?.190:.17917));
   int pad=(int)Math.Round(w*.00972);
   var px=new byte[width*h*3];
   bgr.CopyPixels(new System.Windows.Int32Rect(left,0,width,h),px,width*3,0);
@@ -51,7 +53,7 @@ internal static partial class Kakao {
   var edges=new int[h];
   var counts=new int[h];
   int step=Math.Max(1,(int)Math.Round(h*.00185));
-  for(int y=(int)(h*.46);y<h*.86;y++){
+  for(int y=(int)(h*.40);y<h*.86;y++){
    for(int x=pad;x<=width-pad;x++){
     int i=y*width+x,j=i*3;
     ink[i]=Math.Min(px[j],Math.Min(px[j+1],px[j+2]));
@@ -60,18 +62,22 @@ internal static partial class Kakao {
    }
   }
   int top=0,mid=0;
-  for(int y=(int)(.48*h);y<.54*h;y++){
+  for(int y=(int)((wide?.41:.48)*h);y<.54*h;y++){
    if(edges[y]<width*.22)continue;
-   int second=BestRule(edges,h,(double)y/h+.012,(double)y/h+.023);
+   int second=BestRule(edges,h,(double)y/h+.012,(double)y/h+.026);
    if(edges[y]+edges[second]>edges[top]+edges[mid]){top=y;mid=second;}
   }
-  int bottom=BestRule(edges,h,(double)mid/h+.24,(double)mid/h+.29);
+  // The body grows with the photographed table width.
+  double bodyHeight=1.14*width/h;
+  int bottom=wide?BestRule(edges,h,(double)mid/h+bodyHeight*.91,Math.Min(.86,(double)mid/h+bodyHeight*1.09))
+                 :BestRule(edges,h,(double)mid/h+.24,(double)mid/h+.29);
   reason="lunch table not located";
   if(edges[top]<width*.22||edges[mid]<width*.22||edges[bottom]<width*.18)return null;
-  foreach(double y in new[]{.506,(top+1.1)/h,.513}.Distinct()){
+  foreach(double y in (wide?new[]{(top+1.0)/h}:new[]{.506,(top+1.1)/h,.513}).Distinct()){
    if(Math.Abs(y*h-top)>.012*h)continue;
-   var header=Regex.Replace(string.Join("",CasaLines(pic,.144,y,.303,y+.019,4)),@"\s+","");
-   header=Regex.Replace(header,@"(월\d{1,2})2(?=[월화수목금토일])","$1일");
+   var lines=wide?CasaLines(pic,.10,y,.268,(mid-1.0)/h,3):CasaLines(pic,.144,y,.303,y+.019,4);
+   var header=Regex.Replace(string.Join("",lines),@"\s+","");
+   header=CasaHeader(header);
    reason="header "+y.ToString("F3")+" "+header;
    if(Regex.IsMatch(header,"석식|저녁|샐러드"))return null;
    if(!Regex.IsMatch(header,@"\d{1,2}월\d{1,2}일"))continue;
@@ -130,8 +136,14 @@ internal static partial class Kakao {
   var agreed=votes.Where(pair=>pair.Value>=2).ToArray();
   return agreed.Length==1?agreed[0].Key:null;
  }
+ static string CasaHeader(string header){
+  // 일 can be the date suffix in 22일. Never collapse it to 2일.
+  return Regex.Replace(header,@"(월\d{1,2})2(?=[월화수목금토])","$1일");
+ }
  internal static bool CasaSelfTest(){
   var day=new DateTime(2026,12,21);
+  if(!CasaCaption(CasaHeader("12월22일(화)중식"),day.AddDays(1))||
+     CasaCaption(CasaHeader("12월22일(화)중식"),new DateTime(2026,12,2)))return false;
   return CasaCaption("12월 21일 월요일 메뉴",day)&&!CasaCaption("12월 21일 화요일",day)&&
    !CasaCaption("2025/12/21",day)&&!CasaCaption("12/17",day)&&!CasaCaption("12월 17일, 12월 21일",day)&&
    CasaFood("생선까스&")==null&&CasaFood("석식")==null&&CasaFood("생과일")=="생과일";
@@ -153,6 +165,13 @@ internal static partial class Kakao {
   t=Regex.Replace(t,@"^생[선신](?:11t|T1t)스&[여의]니언S$","생선까스&어니언소스");
   t=Regex.Replace(t,@"^(?:아삭이고주&穹장|Ot삭의고주&瞖장)$","아삭이고추&쌈장");
   if(t=="일Et리김지"||t=="알탁리김직")t="알타리김치";
+  if(t=="옥미밥/백미밥"||t=="육미밥/백미밥")return "흑미밥/백미밥";
+  if(t=="김지쯰개")return "김치찌개";
+  if(t=="상점보쐄&세우섯"||t=="상접보쐄&세우섯"||t=="상접보쌈&세우섯")return "삼겹보쌈&새우젓";
+  if(t=="잡쏼모쯰떡")return "찹쌀모찌떡";
+  if(t=="모듬욱김지무짐")return "모듬묵김치무침";
+  if(t=="말랑의무짐&배주쌈")return "말랭이무침&배추쌈";
+  if(t=="배주일무결절의")return "배추열무겉절이";
   if(t=="과두기")t="깍두기";
   return Regex.IsMatch(t,@"^[가-힣&./(),+]+S?$")?t:null;
  }

@@ -27,6 +27,28 @@ class CasaAlbum(unittest.TestCase):
                     self.assertEqual(result['slide'], slide)
                     self.assertEqual(result['dinner_slide'], slide)
 
+    def test_wide_board_preserves_22_and_separates_meals(self):
+        media = [{'type': 'image', 'url': 'https://a.kakaocdn.net/board'}]
+
+        def read(image, rect, *_):
+            meal = '중식' if rect[0] < .3 else '석식'
+            if rect[1] == .300:
+                return meal
+            if rect[1] == .446:
+                return '12월 22일(화) ' + meal
+            self.assertEqual(rect[1], .469)
+            return ('김치찌개' if meal == '중식' else '얼갈이국') + '\n백미밥\n배추김치\n샐러드'
+
+        with patch.object(collect, 'get') as fetch, patch.object(collect, 'ocr', side_effect=read):
+            import io
+            board = io.BytesIO()
+            collect.Image.new('RGB', (1673, 1080)).save(board, 'PNG')
+            fetch.return_value.content = board.getvalue()
+            row = collect.casa_menu(media, 'post', datetime.date(2026, 12, 22))
+            self.assertTrue(row['menu'].startswith('김치찌개'))
+            self.assertTrue(row['dinner'].startswith('얼갈이국'))
+            self.assertIsNone(collect.casa_menu(media, 'post', datetime.date(2026, 12, 2)))
+
     def test_public_text_corrections(self):
         for restaurant, raw, expected in [
             (0, '짝두기 · 김치국 · 고그11]때', '깍두기 · 김치국'),

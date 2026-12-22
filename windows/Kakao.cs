@@ -265,7 +265,7 @@ internal static partial class Kakao {
   if(posts==null||posts.items==null)throw new InvalidDataException();
   if(channel=="_aKxdLs")return YoonPosts(posts.items,today);
   DateTime latest=DateTime.MinValue;int tried=0;
-  bool casaLunchFound=false;
+  bool casaLunchFound=false, casaPostFound=false;
   foreach(var p in posts.items.Where(p=>p.status=="published"&&!p.is_private&&!p.unlisted).OrderByDescending(p=>p.published_at)){
    var day=new DateTime(1970,1,1).AddMilliseconds(p.published_at).AddHours(9).Date;
    if(day>today.Date)continue;
@@ -280,6 +280,8 @@ internal static partial class Kakao {
      if(diagnostic!=null)diagnostic(p.id+" caption mismatch");
      continue;
     }
+    if(casa&&MatchesDate(caption,today)&&Regex.IsMatch(caption,"메뉴|식단|중식|점심"))
+     casaPostFound=true;
     tried++;
     var photos=p.media.Where(m=>m.type=="image"&&Regex.IsMatch(m.url??"",@"^https://[a-z0-9.-]+\.kakaocdn\.net/"));
     foreach(var pic in casa?photos.Reverse():photos.Take(10)){
@@ -312,7 +314,8 @@ internal static partial class Kakao {
    }
   }
   if(channel==Casa)
-   return new Feed{reason=casaLunchFound?"오늘 점심 메뉴판 판독 불가":"오늘 점심 게시물 미확인"};
+   return new Feed{reason=casaLunchFound?"오늘 점심 메뉴판 판독 불가":
+    casaPostFound?"오늘 게시물 확인 · 메뉴는 원문에서 확인해 주세요":"오늘 점심 게시물 미확인"};
   return new Feed{reason=tried>0?"사진에서 오늘 점심 확인 불가":latest==DateTime.MinValue?"공개 소식 없음":"오늘 공개 식단 미확인 · 최근 "+latest.ToString("MM.dd")};
  }
 }
