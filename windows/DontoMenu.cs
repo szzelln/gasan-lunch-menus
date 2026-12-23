@@ -88,10 +88,10 @@ internal static class DontoMenu {
 
   // The colored label is a wide, solid band. Individual colored letters
   // in the following menu rows cannot satisfy its width and height checks.
-  internal int LabelEnd(int center,bool dinner){
+  internal int LabelEnd(int center,bool dinner,bool compact){
    int left=center-(int)(width*.17),right=center+(int)(width*.04);
    if(left<0||right>width)return -1;
-   int first=(int)(height*(dinner?.63:.19)),last=(int)(height*(dinner?.84:.37));
+   int first=(int)(height*(dinner?.63:(compact?.28:.19))),last=(int)(height*(dinner?.84:.37));
    int run=0;
    for(int y=first;y<last;y++){
     int count=0;
@@ -106,15 +106,14 @@ internal static class DontoMenu {
    return -1;
   }
 
-  internal string[] Block(int left,int right,int top,int bottom){
+  internal string[] Block(int left,int right,int top,int bottom,double scale=2){
    var source=BitmapSource.Create(width,height,96,96,PixelFormats.Bgr32,null,pixels,width*4);
    var crop=new CroppedBitmap(source,new System.Windows.Int32Rect(left,top,right-left,bottom-top));
-   var large=new TransformedBitmap(crop,new ScaleTransform(2,2));
+   var large=new TransformedBitmap(crop,new ScaleTransform(scale,scale));
    return Kakao.Recognize(Kakao.Encode(large)).Lines.Select(line=>line.Text).ToArray();
   }
 
-  internal string[] Rows(int left,int right,int top,int bottom){
-   var rows=new List<string>();
+  internal IEnumerable<Tuple<int,int>> RowBounds(int left,int right,int top,int bottom){
    int start=-1,lastInk=-1;
    for(int y=top;y<=bottom;y++){
     int count=0;
@@ -125,14 +124,44 @@ internal static class DontoMenu {
     }else if(start>=0&&(y==bottom||y-lastInk>Math.Max(2,height*.006))){
      int stop=lastInk+1;
      if(stop-start>=height*.013&&stop-start<=height*.065)
-      rows.Add(ReadRow(left,right,start,stop));
+      yield return Tuple.Create(start,stop);
      start=-1;
     }
    }
-   return rows.ToArray();
   }
 
-  string ReadRow(int left,int right,int top,int bottom){
+  // A short dish can disappear as an isolated line. Pair it with the next
+  // physical row and require its independently read suffix at both scales.
+  internal string ShortFirst(int left,int right,Tuple<int,int> first,Tuple<int,int> second,string next){
+   next=Regex.Replace(next,@"\s+","");
+   if(!Regex.IsMatch(next,@"^[가-힣]{3,}$"))return null;
+   int end=left;
+   for(int y=first.Item1;y<first.Item2;y++)
+    for(int x=left;x<right;x++)if(Ink(x,y))end=Math.Max(end,x+1);
+   int line=Math.Max(first.Item2-first.Item1,second.Item2-second.Item1);
+   if(end<=left||end-left>line*3)return null;
+   int pad=line/2,shift=end-left+pad,w=right-left+shift+2*pad,h=line+2*pad;
+   var gray=Enumerable.Repeat((byte)255,w*h).ToArray();
+   foreach(var row in new[]{first,second}){
+    int offset=pad+(row==first?0:shift);
+    for(int y=row.Item1;y<row.Item2;y++)
+     for(int x=left;x<(row==first?end:right);x++)
+      gray[(y-row.Item1+pad)*w+x-left+offset]=pixels[Pixel(x,y)+1];
+   }
+   var pair=BitmapSource.Create(w,h,96,96,PixelFormats.Gray8,null,gray,w);
+   string agreed=null;
+   foreach(double scale in new[]{1.0,1.5}){
+    var image=new TransformedBitmap(pair,new ScaleTransform(scale,scale));
+    string text=Regex.Replace(Kakao.Recognize(Kakao.Encode(image)).Text,@"\s+","");
+    if(!text.EndsWith(next,StringComparison.Ordinal))return null;
+    string dish=text.Substring(0,text.Length-next.Length);
+    if(!Regex.IsMatch(dish,@"^[가-힣]{2,3}$")||(agreed!=null&&dish!=agreed))return null;
+    agreed=dish;
+   }
+   return agreed;
+  }
+
+  internal string ReadRow(int left,int right,int top,int bottom){
    const int zoom=3,padding=24;
    int wide=(right-left)*zoom+2*padding,high=(bottom-top)*zoom+2*padding;
    var gray=Enumerable.Repeat((byte)255,wide*high).ToArray();
@@ -166,9 +195,20 @@ internal static class DontoMenu {
   }
  }
 
- static string BoardMeal(BoardImage image,int left,int right,int start,int end,bool dinner){
+ static string BoardMeal(BoardImage image,int left,int right,int start,int end,bool dinner,bool compact){
   if(start<0||end<=start)return null;
-  var rows=dinner?image.Rows(left,right,start,end):image.Block(left-(int)(image.Width*.03),right,start,end);
+  string[] rows;
+  if(compact){
+   rows=image.Block(left,right,start,end,1.5);
+   var bounds=image.RowBounds(left,right,start,end).ToArray();
+   if(rows.Length>=2&&rows.Length+1==bounds.Length){
+    string first=image.ShortFirst(left,right,bounds[0],bounds[1],rows[0]);
+    if(first!=null)rows=new[]{first}.Concat(rows).ToArray();
+   }
+   if(rows.Length!=bounds.Length)return null;
+  }else if(dinner){
+   rows=image.RowBounds(left,right,start,end).Select(r=>image.ReadRow(left,right,r.Item1,r.Item2)).ToArray();
+  }else rows=image.Block(left-(int)(image.Width*.03),right,start,end);
   var foods=new List<string>();
   foreach(string row in rows){
    string food=Regex.Replace(row,@"\s+","");
@@ -176,7 +216,8 @@ internal static class DontoMenu {
     .Replace("감자재볶음","감자채볶음").Replace("부대행우동볶음","부대햄우동볶음")
     .Replace("그린셀러드","그린샐러드").Replace("매실자","매실차")
     .Replace("계절반잔2종","계절반찬2종").Replace("계절반진卜2종","계절반찬2종");
-   food=Regex.Replace(food,@"(\d+)종$"," $1종").Replace("&"," & ");
+   food=Regex.Replace(food,@"(\d+)종$"," $1종");
+   if(!compact)food=food.Replace("&"," & ");
    if(food.StartsWith("김치/"))food=food.Replace("/"," · ");
    if(!Regex.IsMatch(food,@"^(?:김|[가-힣]{2}[가-힣0-9 /&·(),+]{0,34})$"))return null;
    foods.Add(food);
@@ -194,7 +235,8 @@ internal static class DontoMenu {
     X=line.Words.Min(word=>word.BoundingRect.Left),
     Right=line.Words.Max(word=>word.BoundingRect.Right),
     Y=line.Words.Min(word=>word.BoundingRect.Top)
-   }).Where(line=>line.Date.Success&&line.Y<bitmap.PixelHeight*.20).OrderBy(line=>line.X).ToArray();
+   }).Where(line=>line.Date.Success&&line.Y<bitmap.PixelHeight*.28&&
+    line.Right-line.X<bitmap.PixelWidth*.5).OrderBy(line=>line.X).ToArray();
    if(headers.Length==0){
     var lines=ocr.Lines.Select(line=>line.Text).ToArray();
     for(int i=0;i<result.Length;i++)result[i]=FromLines(lines,day.AddDays(i),code,slide);
@@ -212,17 +254,19 @@ internal static class DontoMenu {
    foreach(var header in headers){
     int center=(int)((header.X+header.Right)/2);
     bool leftColumn=center<image.Width*.5;
-    int left=(int)(image.Width*(leftColumn?.120:.565)),right=(int)(image.Width*(leftColumn?.475:.920));
+    bool compact=header.Y>=image.Height*.20;
+    int left=(int)(image.Width*(compact?(leftColumn?.095:.551):(leftColumn?.120:.565)));
+    int right=(int)(image.Width*(leftColumn?.475:.920));
     if(header.X<left-image.Width*.04||header.Right>right)return new Feed[2];
     var match=header.Date;
-    int lunch=image.LabelEnd(center,false),dinner=image.LabelEnd(center,true);
+    int lunch=image.LabelEnd(center,false,compact),dinner=image.LabelEnd(center,true,compact);
     for(int i=0;i<result.Length;i++){
      var date=day.AddDays(i);
      if(int.Parse(match.Groups["day"].Value)!=date.Day||int.Parse(match.Groups["month"].Value)!=date.Month||
       (match.Groups["year"].Success&&int.Parse(match.Groups["year"].Value)!=date.Year)||
       match.Groups["weekday"].Value!="일월화수목금토"[(int)date.DayOfWeek].ToString())continue;
-     string menu=BoardMeal(image,left,right,lunch<0?-1:Math.Max(lunch,(int)(image.Height*.317)),(int)(image.Height*.70),false);
-     string evening=BoardMeal(image,left,right,dinner<0?-1:Math.Max(dinner,(int)(image.Height*.795)),image.Height,true);
+     string menu=BoardMeal(image,left,right,lunch<0?-1:Math.Max(lunch,(int)(image.Height*(compact?.344:.317))),(int)(image.Height*(compact?.645:.70)),false,compact);
+     string evening=BoardMeal(image,left,right,dinner<0?-1:Math.Max(dinner,(int)(image.Height*(compact?.695:.795))),(int)(image.Height*(compact?.855:1)),true,compact);
      if(menu!=null||evening!=null)result[i]=new Feed {
       date=date.ToString("yyyy-MM-dd"),menu=menu,dinner=evening,post=Profile+"p/"+code+"/",
       slide=slide,column=leftColumn?"left":"right"

@@ -41,6 +41,14 @@ class CasaAlbum(unittest.TestCase):
             self.assertEqual(row,review)
             panel.assert_not_called()
             self.assertEqual(fetch.call_count,1)
+            caption='12월 23일 화요일 메뉴'
+            self.assertIsNone(collect.casa_menu([photo,photo],post,day,caption))
+            self.assertEqual(collect.casa_menu([photo,photo],post,day,caption,review),review)
+            changed=dict(review,menu_sha256='0'*64)
+            partial=collect.casa_menu([photo,photo],post,day,caption,changed)
+            self.assertFalse(partial['menu'])
+            self.assertEqual(partial['dinner'],review['dinner'])
+            panel.assert_not_called()
             for change in (dict(post=post+'4'),dict(date='2026-12-21'),
                            dict(menu_sha256='a'*64),dict(slide=3)):
                 row = collect.casa_menu([photo,photo],post,day,review=dict(review,**change))

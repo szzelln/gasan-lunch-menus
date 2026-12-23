@@ -414,7 +414,7 @@ class Lunch:Window {
   var nextStamp=start.Date.AddDays(1).ToString("yyyy-MM-dd");
   bool needToday=donto!=null&&!(donto.manual&&donto.day==stamp)&&MissingDonto(FindSource(donto,shared==null?null:shared.list,stamp));
   bool needTomorrow=donto!=null&&MissingDonto(FindSource(donto,shared==null?null:shared.tomorrow,nextStamp));
-  if(canReadSources&&(needToday||needTomorrow)){
+  if((canReadSources||manual)&&(needToday||needTomorrow)){
    try{
     var meals=await Task.Run(()=>DontoMenu.Read(start.Date));
     if(meals.Any(m=>m!=null)){
@@ -434,7 +434,7 @@ class Lunch:Window {
    if(Donto(x)||(!canReadSources&&(!manual||x.feed==null||Kakao.Channel(x.feed)=="")))return;
    if(x.day==stamp&&HasMeal(x.menu)&&shared!=null&&FindMenu(x,shared.list,stamp,true)!=null)return;
    if(x.feed==null || (x.day==stamp && x.manual))return;
-   if(Kakao.Channel(x.feed)==Kakao.Casa&&x.day==stamp&&HasMeal(x.menu))return;
+   if(Kakao.Channel(x.feed)==Kakao.Casa&&x.day==stamp&&HasMeal(x.menu)&&Kakao.ReviewedCasa(start)==null)return;
    try{
     var link=x.feed;var channel=Kakao.Channel(link);
     var f=await Task.Run(()=>channel==""?Feed.Read(link,now):Kakao.Read(channel,now));
@@ -442,6 +442,11 @@ class Lunch:Window {
     if(Day!=stamp || (x.manual && x.day==stamp))return;
     if(f!=null && f.date==stamp && ((channel!=""&&f.photo!=null)||(!string.IsNullOrWhiteSpace(f.menu) && f.menu.Length<=1000))){
      x.menu=f.menu;x.day=stamp;x.manual=false;x.photo=channel==""?null:f.photo;x.post=channel==""?null:f.post;x.status=null;
+     if(channel==Kakao.Casa&&HasMeal(f.dinner)&&FindSource(x,shared==null?null:shared.list,stamp)==null){
+      if(shared==null)shared=new DailyList{date=stamp};
+      shared.list=(shared.list??new Feed[0]).Concat(new[]{f}).ToArray();
+      published=shared;
+     }
      if(!string.IsNullOrWhiteSpace(f.name)&&f.name.Length<=30)x.name=f.name;
     }else{
      x.status=MenuStatus(f);
@@ -674,6 +679,9 @@ class Lunch:Window {
     foreach(var row in fixtures){
      var d=DateTime.ParseExact(row.date,"yyyy-MM-dd",CultureInfo.InvariantCulture);
      var data=File.ReadAllBytes("work/"+row.date+".jpg");
+     var review=Kakao.ReviewedCasa(d);
+     if(cases!=null&&(review==null||review.post!=row.post||review.Match(data,d,row.slide)==null||
+        review.Match(data,d,row.slide+1)!=null||review.Match(new byte[]{1},d,row.slide)!=null))return 91;
      if(cases!=null)using(var sha=System.Security.Cryptography.SHA256.Create())
       if(BitConverter.ToString(sha.ComputeHash(data)).Replace("-","").ToLowerInvariant()!=row.sha256)return 88;
      string reason;

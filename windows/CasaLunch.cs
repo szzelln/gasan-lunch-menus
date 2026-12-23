@@ -105,6 +105,16 @@ internal static partial class Kakao {
    if(!CasaCaption(header,day))return null;
    if(Regex.IsMatch(header,"(?:중|죠)식")){datedLunch=true;break;}
   }
+  if(!datedLunch&&!wide){
+   // On small headers the day suffix can merge with the weekday. Retry
+   // between the detected rules, requiring both weekday and meal to agree.
+   var lines=CasaLines(pic,(left+10.0)/w,(double)top/h,(left+width-10.0)/w,(double)mid/h,3);
+   var text=Regex.Replace(string.Join("",lines),@"\s+","");
+   var match=Regex.Match(text,@"^(\d{1,2})월(\d{1,2})[일글들귿]\(?([월화수목금토일])\)?중식$");
+   datedLunch=match.Success&&int.Parse(match.Groups[1].Value)==day.Month&&
+    int.Parse(match.Groups[2].Value)==day.Day&&match.Groups[3].Value=="일월화수목금토"[(int)day.DayOfWeek].ToString();
+   reason="ruled header "+text;
+  }
   if(!datedLunch)return null;
   // Separate rows at low-ink gaps and exclude the footer rule and extras below it.
   var foods=new List<string>();
@@ -193,6 +203,13 @@ internal static partial class Kakao {
   if(t=="모듬욱김지무짐")return "모듬묵김치무침";
   if(t=="말랑의무짐&배주쌈")return "말랭이무침&배추쌈";
   if(t=="배주일무결절의")return "배추열무겉절이";
+  if(t=="옥이밥/백미밥")return "흑미밥/백미밥";
+  if(t=="에울수제비"||t=="에물수제비")return "해물수제비";
+  if(Regex.IsMatch(t,@"^[!:I]*수제\(양념&후락의드\)지(?:코!)?$"))return "수제(양념&후라이드)치킨";
+  if(Regex.IsMatch(t,@"^숯불고주장구의$|^숮불고주장구의$"))return "숯불고추장구이";
+  if(Regex.IsMatch(t,@"^I?새싹[역띄][갈칼]미구의$"))return "새싹떡갈비구이";
+  if(Regex.IsMatch(t,@"^[1i]?연근혹임자무침$"))return "연근흑임자무침";
+  if(t=="배주김지"||t=="배주김자")return "배추김치";
   if(t=="과두기")t="깍두기";
   return Regex.IsMatch(t,@"^[가-힣&./(),+]+S?$")?t:null;
  }

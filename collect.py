@@ -87,25 +87,38 @@ def meal_lines(text,dinner=False):
             foods.extend(line.split(','))
     return ' · '.join(filter(None,foods)) if (2 if dinner else 4)<=len(foods)<=20 else ''
 
-def donto_columns(im,day,post,slide):
+def donto_columns(im,day,post,slide,compact=False):
     # A two-day board uses separate dated columns and horizontal meal labels.
+    if compact:
+        step,area,label_x,body_x=.456,(.15,.222,.44,.276),(.095,.177),(.088,.484)
+        meals=[('menu','중식',.302,.329,.344,.645),('dinner','석식',.654,.68,.695,.855)]
+    else:
+        step,area,label_x,body_x=.445,(.12,.10,.48,.158),(.11,.245),(.09,.486)
+        meals=[('menu','중식',.264,.304,.32,.674),('dinner','석식',.746,.78,.80,1)]
+    left,top,right,bottom=area
     matches=[]
-    for offset in (0,.445):
-        header=re.sub(r'\s+','',ocr(im,(offset+.12,.10,offset+.48,.158),2,7))
+    dated_columns=False
+    for offset in (0,step):
+        header=re.sub(r'\s+','',ocr(im,(offset+left,top,offset+right,bottom),2,7))
         label=re.findall(r'(?<!\d)(\d{1,2})\.(\d{1,2})\(([월화수목금토일])요일\)',header)
+        if len(label)>1:
+            return None
+        if label:
+            dated_columns=True
         if (len(label)==1 and tuple(map(int,label[0][:2]))==(day.month,day.day)
                 and label[0][2]=='월화수목금토일'[day.weekday()]):
             matches.append(offset)
+    if not dated_columns and not compact:
+        return donto_columns(im,day,post,slide,compact=True)
     if len(matches)!=1:
         return None
     x=matches[0]
     row=dict(item('',post,day),slide=slide)
-    for field,marker,top,bottom,start,end in [('menu','중식',.264,.304,.32,.674),
-                                              ('dinner','석식',.746,.78,.80,1)]:
-        heading=ocr(im,(x+.11,top,x+.245,bottom),2,7)
+    for field,marker,top,bottom,start,end in meals:
+        heading=ocr(im,(x+label_x[0],top,x+label_x[1],bottom),2,7)
         if marker not in re.sub(r'\s+','',heading):
             continue
-        body=ocr(im,(x+.09,start,x+.486,end),2)
+        body=ocr(im,(x+body_x[0],start,x+body_x[1],end),2)
         if field in closures(body):
             row.setdefault('closed',[]).append(field)
             continue
@@ -130,14 +143,17 @@ def carousel(posts,day=None):
         url=node.get('display_url','')
         if node.get('is_video') or not re.match(r'^https://[\w.-]+\.(?:cdninstagram\.com|fbcdn\.net)/',url):continue
         try:
-            im=Image.open(io.BytesIO(get(url).content)).convert('RGB')
+            data=get(url).content
+            im=Image.open(io.BytesIO(data)).convert('RGB')
             title=ocr(im,(0,.03,1,.097),1,7)
             titles.append(title)
             print('Donto title',post['shortcode'],slide,repr(title[:60]))
             link='https://www.instagram.com/donto_gasan/p/'+post['shortcode']+'/'
             if not re.search(r'월\s*\d{1,2}\s*일',title):
                 paired=donto_columns(im,day,link,slide)
-                if paired:return paired
+                if paired:
+                    paired['image_sha256']=hashlib.sha256(data).hexdigest()
+                    return paired
                 continue
             if not dated(title,day):continue
             row=dict(item('',link,day),slide=slide)
@@ -258,17 +274,21 @@ def casa_panel(im, meal, day):
 
 
 def casa_menu(media, post, day, caption='', review=None):
-    if not casa_table.date_matches(caption, day, optional=True):
-        return None
+    conflict = not casa_table.date_matches(caption, day, optional=True)
     result = item('',post,day)
     if not review or review.get('post') != post or review.get('date',day.isoformat()) != day.isoformat():
         review = {}
+    # Only a manually reviewed, byte-identical photo can override a caption.
+    if conflict and not review:
+        return None
     report = _report.get()
     photos = {}
     if report is not None:
         report.setdefault('albums', {})[post] = photos
     closed = set()
     for slide,photo in reversed(list(enumerate(media,1))):
+        if conflict and slide not in (review.get('slide'),review.get('dinner_slide')):
+            continue
         url = photo.get('url','')
         if photo.get('type') != 'image' or not re.fullmatch(r'https://[\w.-]+\.kakaocdn\.net/.+',url):
             continue
@@ -293,6 +313,8 @@ def casa_menu(media, post, day, caption='', review=None):
                 evidence('reviewed',field,slide)
                 result[field],result[slide_key] = review[field],slide
                 result[field+'_sha256'] = digest
+                continue
+            if conflict:
                 continue
             try:
                 panel = casa_panel(im,field,day)
@@ -453,8 +475,6 @@ def kakao(i,day,review=None):
                 _report.get().setdefault('dated_post',post)
         if not media:continue
         if i == 3:
-            if re.search(r'\d{1,2}\s*월\s*\d{1,2}\s*일', caption) and not dated(caption, day):
-                continue
             row = casa_menu(media, post, day, caption, review)
             if closed and row:
                 for field in closed:

@@ -264,11 +264,36 @@ internal static partial class Kakao {
   if(failed)return "connection";
   return post?"posted":"missing";
  }
+ internal sealed class CasaReview {
+  public string post,menu,dinner,menu_sha256,dinner_sha256;
+  public int slide,dinner_slide;
+  public Feed Match(byte[] data,DateTime day,int number){
+   if(number!=slide||string.IsNullOrEmpty(menu)||string.IsNullOrEmpty(menu_sha256))return null;
+   string hash;
+   using(var sha=System.Security.Cryptography.SHA256.Create())
+    hash=BitConverter.ToString(sha.ComputeHash(data)).Replace("-","").ToLowerInvariant();
+   if(hash!=menu_sha256)return null;
+   return new Feed{date=day.ToString("yyyy-MM-dd"),post=post,slide=slide,menu=menu,
+    dinner=dinner_slide==number&&dinner_sha256==hash?dinner:null};
+  }
+ }
+ internal static CasaReview ReviewedCasa(DateTime day){
+  using(var stream=typeof(Kakao).Assembly.GetManifestResourceStream("MenuReviews")){
+   if(stream==null)return null;
+   using(var reader=new StreamReader(stream)){
+    var days=new JavaScriptSerializer().Deserialize<Dictionary<string,Dictionary<string,CasaReview>>>(reader.ReadToEnd());
+    Dictionary<string,CasaReview> entries;
+    CasaReview row;
+    return days.TryGetValue(day.ToString("yyyy-MM-dd"),out entries)&&entries.TryGetValue(Casa,out row)?row:null;
+   }
+  }
+ }
  public static Feed Read(string channel,DateTime today,Action<string> diagnostic=null){
   var raw=Get("https://pf.kakao.com/rocket-web/web/profiles/"+channel+"/posts",2000000);
   var posts=new JavaScriptSerializer().Deserialize<Posts>(Encoding.UTF8.GetString(raw));
   if(posts==null||posts.items==null)throw new InvalidDataException();
   if(channel=="_aKxdLs")return YoonPosts(posts.items,today);
+  var review=channel==Casa?ReviewedCasa(today):null;
   DateTime latest=DateTime.MinValue;int tried=0;
   bool casaLunchFound=false, casaPostFound=false, downloadFailed=false;
   string datedPost=null;
@@ -288,7 +313,9 @@ internal static partial class Kakao {
    if(image==null)continue;
    if(Nearby(channel)){
     bool casa=channel==Casa;
-    if(casa&&!CasaCaption(caption,today)){
+    bool conflict=casa&&!CasaCaption(caption,today);
+    bool reviewed=review!=null&&review.post=="https://pf.kakao.com/"+channel+"/"+p.id;
+    if(conflict&&!reviewed){
      if(diagnostic!=null)diagnostic(p.id+" caption mismatch");
      continue;
     }
@@ -296,8 +323,14 @@ internal static partial class Kakao {
     var photos=p.media.Where(m=>m.type=="image"&&Regex.IsMatch(m.url??"",@"^https://[a-z0-9.-]+\.kakaocdn\.net/"));
     foreach(var pic in casa?photos.Reverse():photos.Take(10)){
      try{
-      var data=Get(pic.url,8000000);
       int slide=Array.IndexOf(p.media,pic)+1;
+      if(conflict&&slide!=review.slide)continue;
+      var data=Get(pic.url,8000000);
+      if(reviewed){
+       var confirmed=review.Match(data,today,slide);
+       if(confirmed!=null)return confirmed;
+       if(conflict)continue;
+      }
       string reason=null;
       string text;
       if(casa){

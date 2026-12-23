@@ -49,6 +49,8 @@ def same_photo(row, base, key, meal, slide):
         return False
     if key == CASA:
         return row.get(meal+'_sha256') == base.get(meal+'_sha256')
+    if key == 'donto' and row.get('image_sha256'):
+        return row['image_sha256'] == base.get('image_sha256')
     return key != YOON or all(row.get(k)==base.get(k) for k in ('column','image_sha256'))
 
 def casa_source(day, fresh, old, review, albums):
@@ -110,6 +112,10 @@ def merge(key, day, fresh, old, checked, albums=None):
     if old and old['post'] == base['post']:
         closed.update(field for field in old.get('closed', []) if not base.get(field))
     result = dict(date=day, post=base['post'], menu='')
+    if key == 'donto' and base.get('image_sha256'):
+        if not re.fullmatch('[0-9a-f]{64}',base['image_sha256']):
+            raise ValueError('Invalid Donto image identity')
+        result['image_sha256'] = base['image_sha256']
     if key == YOON and 'column' in base:
         if base['column'] not in ('left','right') or not re.fullmatch('[0-9a-f]{64}',base.get('image_sha256','')):
             raise ValueError('Invalid Yoon image identity')

@@ -131,6 +131,13 @@ class Publication(unittest.TestCase):
         with self.assertRaises(ValueError):
             prepare.merge('donto',self.day,self.meal,None,dict(self.meal,dinner=123))
 
+    def test_donto_review_follows_photo_content(self):
+        review=dict(self.meal,slide=1,image_sha256='a'*64,menu='검수 식단')
+        fresh=dict(review,menu='새 식단')
+        self.assertEqual(prepare.merge('donto',self.day,fresh,None,review),review)
+        fresh['image_sha256']='b'*64
+        self.assertEqual(prepare.merge('donto',self.day,fresh,review,review),fresh)
+
     def test_dinner_only_images(self):
         day = dt.date.fromisoformat(self.day)
         with patch.object(collect,'get') as fetch, patch.object(collect.Image,'open'), patch.object(collect,'ocr') as ocr:

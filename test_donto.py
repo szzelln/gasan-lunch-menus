@@ -11,6 +11,21 @@ def post(name, timestamp, count):
 
 
 class LatestPost(unittest.TestCase):
+    def test_compact_board_uses_column_dates_and_separate_meals(self):
+        labels=['식단표','', '12.22 (화요일)','12.23 (수요일)']
+        day=datetime.date(2026,12,23)
+        foods=['중 식','고기짜장&면\n계란국\n탕수육\n단무지','석 식','초밥\n미소된장국']
+        with patch.object(collect,'ocr',side_effect=labels+foods) as read:
+            row=collect.donto_columns(None,day,'post',1)
+            self.assertEqual(row['menu'],'고기짜장&면 · 계란국 · 탕수육 · 단무지')
+            self.assertEqual(row['dinner'],'초밥 · 미소된장국')
+            for call in read.call_args_list[4:]:
+                self.assertGreater(call.args[1][0],.5)
+            self.assertLess(read.call_args_list[5].args[1][3],read.call_args_list[7].args[1][1])
+        for headers in [labels[:-1]+['12.23 (화요일)'],['','',labels[-1],labels[-1]],['']*4]:
+            with patch.object(collect,'ocr',side_effect=headers):
+                self.assertIsNone(collect.donto_columns(None,day,'post',1))
+
     def read(self, readings):
         pinned, latest = post('pinned', 1, 1), post('latest', 3, 2)
         with patch.object(collect, 'TODAY', datetime.date(2026, 12, 16)), \
