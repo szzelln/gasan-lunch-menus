@@ -1,10 +1,19 @@
 name: 직딩급식표 식단 배포
 on:
   schedule:
-    - cron: '30 22,23 * * *'
-    - cron: '0,30 0-3 * * *'
+    - cron: '30 22 * * *'
+    - cron: '30 23 * * *'
+    - cron: '0 0 * * *'
+    - cron: '30 0 * * *'
+    - cron: '0 1 * * *'
+    - cron: '30 1 * * *'
+    - cron: '0 2 * * *'
+    - cron: '30 2 * * *'
+    - cron: '0 3 * * *'
+    - cron: '30 3 * * *'
     - cron: '0 4 * * *'
-    - cron: '30 7,8 * * *'
+    - cron: '30 7 * * *'
+    - cron: '30 8 * * *'
   workflow_dispatch:
     inputs:
       backup_at:
@@ -17,6 +26,7 @@ on:
         default: false
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: gasan-release
   cancel-in-progress: false
@@ -33,25 +43,35 @@ jobs:
           persist-credentials: false
       - id: window
         env:
+          ACTIONS_TOKEN: ${{ github.token }}
           BACKUP: ${{ inputs.backup_at }}
           SCHEDULE: ${{ github.event.schedule }}
         run: python ops/collection_window.py
-      - name: Test and prepare Firebase files
+      - name: Install Python dependencies and run tests
+        if: steps.window.outputs.open == 'true'
+        run: |
+          python -m pip install -q pillow requests beautifulsoup4
+          python -m unittest test_casa test_donto test_yoon test_publication test_schedule
+          node --test test_web.cjs
+      - name: Install OCR dependencies
+        if: steps.window.outputs.open == 'true' && !inputs.preserve_feed
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-kor
+      - name: Collect public menus
+        if: steps.window.outputs.open == 'true' && !inputs.preserve_feed
+        env:
+          OMP_THREAD_LIMIT: "1"
+        run: python collect.py
+      - name: Prepare Firebase files
         id: prepare
         if: steps.window.outputs.open == 'true'
         env:
-          OMP_THREAD_LIMIT: "1"
           KEEP: ${{ inputs.preserve_feed }}
         run: |
-          python -m pip install -q pillow requests beautifulsoup4
-          python -m unittest test_casa test_donto test_yoon test_publication
-          node --test test_web.cjs
           if [[ "$KEEP" == true ]]; then
             python prepare.py --preserve-feed
           else
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-kor
-            python collect.py
             python prepare.py
           fi
       - uses: actions/upload-artifact@v4
@@ -101,3 +121,4 @@ jobs:
               exit 1
             fi
           done
+          echo "Firebase public files matched at $(date -u +%FT%TZ)" | tee -a "$GITHUB_STEP_SUMMARY"

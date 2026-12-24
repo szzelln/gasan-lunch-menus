@@ -215,6 +215,22 @@ def build(today, rows, ahead, verified, cached, reports):
             report = by_source[day,key]
             merged = merge(key,day,new,old,verified.get(day,{}).get(key,{}),report.get('albums'))
             doc[field].append(merged)
+            if os.getenv('GITHUB_RUN_ID'):
+                selection = {}
+                for meal in MEALS:
+                    if not merged or not merged.get(meal):
+                        continue
+                    slide = photo(merged, key, meal)
+                    review = verified.get(day, {}).get(key, {})
+                    reviewed = (meal in review and same_photo(review, merged, key, meal, slide)
+                                and clean(review[meal], key) == merged[meal])
+                    source = ('review' if reviewed else 'current' if new
+                              and same_photo(new, merged, key, meal, slide)
+                              and clean(new.get(meal), key) == merged[meal] else 'cache')
+                    selection[meal] = dict(source=source, post=merged['post'], slide=slide,
+                                           posted_at=report.get('posts', {}).get(merged['post']),
+                                           observed=report.get('status', {}).get(meal))
+                print('Publication evidence', json.dumps(dict(date=day, key=key, meals=selection)))
             if 'status' in report:
                 states = dict(report['status'])
                 for meal in MEALS:

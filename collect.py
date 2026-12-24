@@ -136,6 +136,7 @@ def carousel(posts,day=None):
     if not post:return None
     if not re.fullmatch(r'[A-Za-z0-9_-]+',post['shortcode']):raise ValueError('invalid shortcode')
     print('Donto latest',post['shortcode'])
+    observe_post('https://www.instagram.com/donto_gasan/p/'+post['shortcode']+'/', int(post['taken_at_timestamp']))
     edges=post.get('edge_sidecar_to_children',{}).get('edges') or [{'node':post}]
     titles=[]
     for slide,edge in enumerate(edges[:20],1):
@@ -207,17 +208,25 @@ def correct_menu(text, restaurant):
     foods = []
     for food in text.split(' · '):
         if restaurant == 0:
-            food = {'짝두기': '깍두기', '메츄리알곤약조림': '메추리알곤약조림'}.get(food, food)
+            food = {'짝두기': '깍두기', '메츄리알곤약조림': '메추리알곤약조림', '으도': '우동'}.get(food, food)
             if not re.fullmatch(r'[가-힣0-9&/(),+ ]+', food):
                 continue
         elif restaurant == 1:
             food = yoon_line(food).replace(',', ' · ')
+            food = {'목살김지찜': '목살김치찜', '한씩잡채': '한식잡채',
+                    '게절나물': '계절나물', '교존지퀸': '교촌치킨'}.get(food, food)
         elif restaurant == 2:
             food = re.sub(r'(?<=/)세우[짓젓]$', '새우젓', food)
-            food = {'양념잎지': '양념깻잎지',
+            food = {'양념잎지': '양념깻잎지', '케잡': '케찹',
                     '썩어된장찌게(감자, 두부)': '섞어된장찌개(감자, 두부)'}.get(food, food)
         foods.append(food)
     return ' · '.join(foods)
+
+def observe_post(post, timestamp):
+    report = _report.get()
+    if report is not None:
+        report.setdefault('posts', {})[post] = dt.datetime.fromtimestamp(timestamp, KST).isoformat()
+
 
 def evidence(stage, meal='both', slide=None):
     report = _report.get()
@@ -274,11 +283,12 @@ def casa_panel(im, meal, day):
 
 
 def casa_menu(media, post, day, caption='', review=None):
-    conflict = not casa_table.date_matches(caption, day, optional=True)
+    conflict = (not casa_table.date_matches(caption, day, optional=True)
+                and not casa_table.caption_has_wrong_weekday(caption, day))
     result = item('',post,day)
     if not review or review.get('post') != post or review.get('date',day.isoformat()) != day.isoformat():
         review = {}
-    # Only a manually reviewed, byte-identical photo can override a caption.
+    # A consistent conflicting caption requires a byte-identical reviewed photo.
     if conflict and not review:
         return None
     report = _report.get()
@@ -387,6 +397,7 @@ def yoon_menu(posts, day):
             break
         scanned += 1
         post = 'https://pf.kakao.com/'+YOON+'/'+str(int(p['id']))
+        observe_post(post, p['published_at']/1000)
         caption = '\n'.join(str(c.get('v','')) for c in p.get('contents',[]) if c.get('t')=='text')
         if yoon_date(caption,day):
             closed = closures(YOON_DATE.sub('',re.sub(r'[ \t]', '', caption)))
@@ -413,6 +424,9 @@ def yoon_menu(posts, day):
                 return None
             if col is None:
                 continue
+            evidence('dated', 'menu', slide)
+            if _report.get() is not None:
+                _report.get().setdefault('dated_post', post)
             print('Yoon matched',day,n,post,slide,col,photos)
             data = get(url).content
             digest = hashlib.sha256(data).hexdigest()
@@ -462,6 +476,7 @@ def kakao(i,day,review=None):
         if age not in (0,1):continue
         caption=' '.join(str(c.get('v','')) for c in p.get('contents',[]) if c.get('t')=='text')
         post='https://pf.kakao.com/'+k+'/'+str(int(p['id']))
+        observe_post(post, p['published_at']/1000)
         # Only accept an unambiguous single-day notice from this channel.
         dates=re.findall(r'\d{1,2}\s*[월/.]\s*\d{1,2}',caption)
         notice=re.sub(r'(?:\d{4}년\s*)?\d{1,2}\s*[월/.]\s*\d{1,2}일?', '', caption)
@@ -489,7 +504,7 @@ def kakao(i,day,review=None):
             continue
         if i==2:
             readable=False
-            for photo in media:
+            for slide, photo in enumerate(media, 1):
                 url=photo.get('url','')
                 if not re.match(r'^https://[\w.-]+\.kakaocdn\.net/',url):continue
                 try:
@@ -501,6 +516,9 @@ def kakao(i,day,review=None):
                 readable=readable or bool(block)
                 header=next((n for n,line in enumerate(block[:4]) if dated(line,day)),None)
                 if header is None:continue
+                evidence('dated', 'menu', slide)
+                if _report.get() is not None:
+                    _report.get().setdefault('dated_post', post)
                 print('Kakao date',block[header])
                 text='\n'.join(block[header+1:])
                 text=re.split(r'재료\s*공급|바뀔\s*수|변경될\s*수',text)[0]
@@ -529,7 +547,7 @@ def kakao(i,day,review=None):
                 foods.append(x)
         if len(foods)>=4:
             menu = ' · '.join(foods)
-            row=item(menu,post,day)
+            row=dict(item(menu,post,day), slide=slide)
             if closed:row['closed']=closed
             return row
         issue('unreadable','menu')
@@ -554,6 +572,9 @@ def collect(i,day,review=None):
            for e in report['errors']):
         report['events'].append(dict(stage='connection',meal='both',slide=None))
     report['status']={field:meal_state(report,row,field) for field in ('menu','dinner')}
+    if row:
+        report['selection'] = {field: row[field] for field in
+                               ('post', 'slide', 'dinner_slide', 'column') if field in row}
     print('Collection', {k:v for k,v in report.items() if k not in ('events','albums')})
     return row,report
 

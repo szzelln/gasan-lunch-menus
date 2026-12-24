@@ -181,8 +181,10 @@ class Schedule(unittest.TestCase):
             self.assertFalse(permit(now+dt.timedelta(days=1),'','workflow_dispatch',now.isoformat()))
         with patch.object(dispatch_menu,'request') as request:
             response = request.return_value.__enter__.return_value
-            response.read.return_value = b'{"workflow_runs":[{"status":"queued"}]}'
-            self.assertEqual(dispatch_menu.run(day,'test'),'Collection pending')
+            response.read.return_value = json.dumps({"workflow_runs": [
+                dict(id=1, event="schedule", status="queued", created_at=day.isoformat())
+            ]}).encode()
+            self.assertEqual(dispatch_menu.run(day+dt.timedelta(minutes=5),'test'),'Collection pending for this interval')
             self.assertEqual(request.call_count,1)
 
     def test_retry_budget(self):
@@ -201,10 +203,10 @@ class Schedule(unittest.TestCase):
         from ops.collection_window import allowed
         from pathlib import Path
         workflow = Path(__file__).with_name('.github').joinpath('workflows/menu.yml').read_text(encoding='utf8')
-        self.assertIn("- cron: '30 7,8 * * *'",workflow)
+        self.assertIn("- cron: '30 7 * * *'",workflow)
         self.assertIn("if: steps.prepare.outputs.publish == 'true'",workflow)
         self.assertIn("if: needs.collect.outputs.publish == 'true'",workflow)
-        early = "30 22,23 * * *"
+        early = "30 22 * * *"
         self.assertIn(f"- cron: '{early}'",workflow)
         for hour,minute,expected in [(7,29,False),(7,30,True),(8,30,True),(13,1,False)]:
             now = dt.datetime(2026,12,22,hour,minute,tzinfo=collect.KST)
@@ -214,6 +216,30 @@ class Schedule(unittest.TestCase):
                  ('evening',17,30,True),('evening',18,50,True),('evening',19,1,False),
                  ('manual',23,0,True)]:
             now = dt.datetime(2026,12,20,hour,minute,tzinfo=collect.KST)
-            schedule = '30 7,8 * * *' if kind=='evening' else '0 4 * * *'
+            schedule = '30 7 * * *' if kind=='evening' else '0 0 * * *'
             event = 'workflow_dispatch' if kind=='manual' else 'schedule'
             self.assertEqual(allowed(now.astimezone(dt.timezone.utc),schedule,event),expected)
+
+class ObservedMenus(unittest.TestCase):
+    def test_verified_ocr_corrections(self):
+        self.assertEqual(collect.correct_menu('초밥 · 으도', 0), '초밥 · 우동')
+        self.assertEqual(collect.correct_menu('목살김지찜 · 한씩잡채 · 게절나물 · 교존지퀸', 1),
+                         '목살김치찜 · 한식잡채 · 계절나물 · 교촌치킨')
+        self.assertEqual(collect.correct_menu('케잡', 2), '케찹')
+
+    def test_over_night_kakao_photo_uses_board_date(self):
+        day = dt.date(2026, 12, 24)
+        published = dt.datetime(2026, 12, 23, 23, 43, tzinfo=collect.KST)
+        post = dict(id=115720134, status='published', published_at=int(published.timestamp()*1000),
+                    media=[dict(type='image', url='https://a.kakaocdn.net/board')])
+        photo = io.BytesIO()
+        collect.Image.new('RGB', (10, 10)).save(photo, 'PNG')
+        with patch.object(collect, 'TODAY', day), patch.object(collect, 'get') as get, patch.object(
+                collect, 'ocr', return_value='12월 24일\n햇살순살돈까스\n쌀밥\n김치\n샐러드'):
+            get.return_value.content = photo.getvalue()
+            get.return_value.json.return_value = {'items': [post]}
+            row, report = collect.collect(2, day)
+            self.assertEqual((row['date'], row['slide']), ('2026-12-24', 1))
+            self.assertIn('햇살순살돈까스', row['menu'])
+            self.assertEqual(report['posts'][row['post']], published.isoformat())
+            self.assertIsNone(collect.kakao(2, day + dt.timedelta(days=1)))

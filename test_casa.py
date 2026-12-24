@@ -41,7 +41,7 @@ class CasaAlbum(unittest.TestCase):
             self.assertEqual(row,review)
             panel.assert_not_called()
             self.assertEqual(fetch.call_count,1)
-            caption='12월 23일 화요일 메뉴'
+            caption='12월 23일 수요일 메뉴'
             self.assertIsNone(collect.casa_menu([photo,photo],post,day,caption))
             self.assertEqual(collect.casa_menu([photo,photo],post,day,caption,review),review)
             changed=dict(review,menu_sha256='0'*64)
@@ -103,6 +103,10 @@ class CasaAlbum(unittest.TestCase):
             row = collect.casa_menu(media, 'post', datetime.date(2026, 12, 22))
             self.assertTrue(row['menu'].startswith('김치찌개'))
             self.assertTrue(row['dinner'].startswith('얼갈이국'))
+            day = datetime.date(2026, 12, 22)
+            self.assertEqual(collect.casa_menu(media, 'post', day, '12월 23일 화요일 메뉴'), row)
+            self.assertIsNone(collect.casa_menu(media, 'post', day, '12월 23일 수요일 메뉴'))
+
             self.assertIsNone(collect.casa_menu(media, 'post', datetime.date(2026, 12, 2)))
 
     def test_retries_only_unresolved_rows(self):

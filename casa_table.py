@@ -1,15 +1,32 @@
 """Locate ruled Casa meal columns and read only the rows inside them."""
+import datetime as dt
 import re
 from collections import Counter
 from PIL import Image, ImageChops
 
 
-def date_matches(text, day, optional=False):
+def date_parts(text):
     text = re.sub(r'\s+', '', text)
     pattern = r'(?<!\d)(?:(20\d\d)[년./-])?(\d{1,2})[월./-](\d{1,2})(?!\d)일?(?:\(?([월화수목금토일]))?'
     # Only three digits before the weekday can contain a spurious trailing 2.
     text = re.sub(r'(월\d{2})2(?=[월화수목금토일])', r'\1일', text)
-    dates = re.findall(pattern, text)
+    return re.findall(pattern, text)
+
+
+def caption_has_wrong_weekday(text, day):
+    dates = date_parts(text)
+    if len(dates) != 1 or not dates[0][3]:
+        return False
+    year, month, number, weekday = dates[0]
+    try:
+        declared = dt.date(int(year) if year else day.year, int(month), int(number))
+    except ValueError:
+        return False
+    return abs((declared - day).days) <= 1 and weekday != '월화수목금토일'[declared.weekday()]
+
+
+def date_matches(text, day, optional=False):
+    dates = date_parts(text)
     if not dates:
         return optional
     if len(dates) != 1:
