@@ -749,6 +749,11 @@ class Lunch:Window {
    var meal=DontoMenu.FromLines(new[]{"12월15일","석식","굴국밥","석박지"},d,"latest",2);
    if(meal==null||meal.dinner!="굴국밥 · 석박지"||HasMeal(meal.menu))return 31;
    var shop=ui.shops.First(Donto);meal.date=Day;
+   var casaDate=new DateTime(2026,12,23);
+   if(!Kakao.CasaPhotoCaption("12월 24일 수요일 메뉴",casaDate)
+      ||Kakao.CasaPhotoCaption("12월 24일 목요일 메뉴",casaDate)
+      ||Kakao.CasaPhotoCaption("12월 23일 화요일 메뉴",casaDate.AddDays(2)))return 49;
+   if(Kakao.CorrectYoon("목살김지찜 · 한씩잡채 · 게절나물 · 교존지퀸")!="목살김치찜 · 한식잡채 · 계절나물 · 교촌치킨")return 50;
    var onlyDinner=Current(new DailyList{date=Now.Date.AddDays(-1).ToString("yyyy-MM-dd"),tomorrow=new[]{meal}},Now.Date);
    if(FindMenu(shop,onlyDinner.list,Day)!=null||FindMenu(shop,onlyDinner.list,Day,true)!=meal)return 32;
    shop.day=Day;shop.menu="직접 조회";ApplyDaily(shop,onlyDinner,Day);

@@ -134,6 +134,8 @@ internal static partial class Kakao {
   text=Regex.Replace(text,@"[짜짝](?:사|샤|\^F)(?:이|의|OI)무[짐침]","짜샤이무침");
   text=Regex.Replace(text,@"김지(?=\s*(?:$|[·,/&+]))","김치");
   text=Regex.Replace(text,@"무짐(?=\s*(?:$|[·,/&+]))","무침");
+  text=text.Replace("목살김지찜","목살김치찜").Replace("한씩잡채","한식잡채")
+   .Replace("게절나물","계절나물").Replace("교존지퀸","교촌치킨");
   return Regex.Replace(text,@"\s*/\s*김치(?=\s*(?:$|[·,]))"," · 김치");
  }
  public static string MenuText(string photo){
@@ -313,7 +315,7 @@ internal static partial class Kakao {
    if(image==null)continue;
    if(Nearby(channel)){
     bool casa=channel==Casa;
-    bool conflict=casa&&!CasaCaption(caption,today);
+    bool conflict=casa&&!CasaPhotoCaption(caption,today);
     bool reviewed=review!=null&&review.post=="https://pf.kakao.com/"+channel+"/"+p.id;
     if(conflict&&!reviewed){
      if(diagnostic!=null)diagnostic(p.id+" caption mismatch");

@@ -17,6 +17,21 @@ internal static partial class Kakao {
   return dates.Count==0||dates.Count==1&&MatchesDate(text,day);
  }
 
+ internal static bool CasaPhotoCaption(string caption,DateTime day){
+  string text=Regex.Replace(caption??"",@"\s+","");
+  var dates=Regex.Matches(text,@"(?<!\d)(?:(20\d{2})[년./-])?(\d{1,2})[월./-](\d{1,2})(?!\d)일?(?:\(?([월화수목금토일]))?");
+  if(dates.Count!=1||!dates[0].Groups[4].Success)return CasaCaption(caption,day);
+  var parts=dates[0].Groups;
+  DateTime declared;
+  try{
+   declared=new DateTime(parts[1].Success?int.Parse(parts[1].Value):day.Year,
+                         int.Parse(parts[2].Value),int.Parse(parts[3].Value));
+  }catch(ArgumentOutOfRangeException){return false;}
+  bool wrongWeekday=parts[4].Value[0]!="일월화수목금토"[(int)declared.DayOfWeek];
+  if(wrongWeekday)return Math.Abs((declared-day.Date).Days)<=1;
+  return CasaCaption(caption,day);
+ }
+
  internal static string ReadCasa(byte[] data,DateTime day,string caption,out string reason){
   bool datedLunch;
   return ReadCasa(data,day,caption,out reason,out datedLunch);
@@ -24,7 +39,7 @@ internal static partial class Kakao {
  internal static string ReadCasa(byte[] data,DateTime day,string caption,out string reason,out bool datedLunch){
   datedLunch=false;
   reason="caption mismatch";
-  if(!CasaCaption(caption,day))return null;
+  if(!CasaPhotoCaption(caption,day))return null;
   reason="invalid photo";
   if(data==null||data.Length==0)return null;
   var pic=new BitmapImage();

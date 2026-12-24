@@ -56,6 +56,7 @@ internal static class DontoMenu {
      .Replace("김지국","김치국").Replace("메츄리알","메추리알")
      .Replace("그린셀러드","그린샐러드").Replace("매실자","매실차");
     if(food=="짝두기")food="깍두기";
+    if(food=="으도")food="우동";
     if(food.Length>=2&&food.Length<=36&&Regex.IsMatch(food,@"^[가-힣0-9&/(),+]+$")&&Regex.IsMatch(food,"[가-힣]{2}"))foods.Add(food);
    }
   }
